@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060d1b" />
+  <meta
+    name="description"
+    content="UAV-Based Patient SOS and Rescue Communication Dashboard for Renesas FPB-RA6E2 and DA16600MOD"
+  />
+  <title>UAV Patient SOS &amp; Rescue System</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ================================================================
+         SECTION A: HEADER
+         ================================================================ -->
+    <header class="top-header" role="banner">
+      <div class="header-brand">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L12 6" />
+            <path d="M12 18L12 22" />
+            <path d="M4.93 4.93L7.76 7.76" />
+            <path d="M16.24 16.24L19.07 19.07" />
+            <circle cx="12" cy="12" r="4" />
+            <path d="M2 12H6" />
+            <path d="M18 12H22" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="project-title">UAV PATIENT SOS &amp; RESCUE SYSTEM</h1>
+          <p class="project-subtitle">Renesas FPB-RA6E2 &bull; DA16600MOD Wi-Fi/UART &bull; nRF24L01+ Rescue Link</p>
+        </div>
+      </div>
+
+      <div class="header-telemetry">
+        <div class="header-pill" id="systemStatusPill" data-state="disconnected">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="pill-label">SYSTEM:</span>
+          <strong id="systemStatusText">NOT CONNECTED</strong>
+        </div>
+
+        <div class="header-pill" id="networkStatusPill" data-state="unknown">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="pill-label">LINK:</span>
+          <strong id="networkStatusText">Endpoint Unconfigured</strong>
+        </div>
+
+        <div class="header-clock" aria-live="off">
+          <span class="clock-label">LOCAL TIME</span>
+          <time id="currentDateTime" class="mono">--</time>
+        </div>
+
+        <button type="button" class="btn-config" id="openConfigBtn" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>Endpoint Setup</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Non-connected / Mixed-content warning banner -->
+    <div class="alert-banner" id="endpointBanner" role="status">
+      <div class="alert-banner-content">
+        <span class="alert-badge">NOT CONNECTED</span>
+        <span id="endpointBannerText">
+          No backend communication endpoint is configured. Click <strong>Endpoint Setup</strong> to connect to your DA16600MOD / RA6E2 HTTP bridge. No simulated responses will be generated.
+        </span>
+      </div>
+      <button type="button" class="btn-banner" id="bannerConfigBtn">Configure</button>
+    </div>
+
+    <main class="dashboard-grid">
+      <!-- ================================================================
+           SECTION B: SOS CONTROL PANEL
+           ================================================================ -->
+      <section class="card card-sos" aria-labelledby="sosHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="sosHeading" class="card-title">SOS DISPATCH CONTROL</h2>
+            <p class="card-subtitle">Transmits Wi-Fi SOS request to DA16600MOD &rarr; SCI9 UART &rarr; Renesas RA6E2</p>
+          </div>
+          <span class="safety-tag" title="Motors remain disarmed upon SOS reception">
+            MOTORS DISARMED SAFE MODE
+          </span>
+        </div>
+
+        <div class="sos-buttons-grid" role="group" aria-label="Patient SOS Request Buttons">
+          <button
+            type="button"
+            class="sos-btn sos-btn-emergency"
+            data-code="0"
+            data-type="EMERGENCY"
+          >
+            <span class="sos-btn-code">CODE 0</span>
+            <span class="sos-btn-title">EMERGENCY</span>
+            <span class="sos-btn-desc">Critical medical / life-safety distress</span>
+          </button>
+
+          <button
+            type="button"
+            class="sos-btn sos-btn-medicine"
+            data-code="1"
+            data-type="MEDICINE"
+          >
+            <span class="sos-btn-code">CODE 1</span>
+            <span class="sos-btn-title">MEDICINE</span>
+            <span class="sos-btn-desc">Urgent medical kit &amp; first-aid supply</span>
+          </button>
+
+          <button
+            type="button"
+            class="sos-btn sos-btn-basic"
+            data-code="2"
+            data-type="BASIC NEEDS"
+          >
+            <span class="sos-btn-code">CODE 2</span>
+            <span class="sos-btn-title">BASIC NEEDS</span>
+            <span class="sos-btn-desc">Water, food rations &amp; essentials</span>
+          </button>
+        </div>
+
+        <!-- 5-Stage End-to-End Verification Pipeline -->
+        <div class="pipeline-box" aria-live="polite">
+          <div class="pipeline-header">
+            <span class="pipeline-title">END-TO-END TRANSMISSION &amp; RA6E2 ACK VERIFICATION</span>
+            <span class="pipeline-req-id mono" id="activeRequestId">REQ: NONE</span>
+          </div>
+
+          <ol class="pipeline-steps" id="pipelineSteps">
+            <li class="step-item" data-step="1" data-state="idle">
+              <span class="step-num">1</span>
+              <div class="step-info">
+                <span class="step-label">Button Clicked</span>
+                <span class="step-detail" id="stepDetail1">Waiting for operator</span>
+              </div>
+            </li>
+            <li class="step-item" data-step="2" data-state="idle">
+              <span class="step-num">2</span>
+              <div class="step-info">
+                <span class="step-label">HTTP Request Sent</span>
+                <span class="step-detail" id="stepDetail2">Idle</span>
+              </div>
+            </li>
+            <li class="step-item" data-step="3" data-state="idle">
+              <span class="step-num">3</span>
+              <div class="step-info">
+                <span class="step-label">DA16600MOD Received</span>
+                <span class="step-detail" id="stepDetail3">Unverified</span>
+              </div>
+            </li>
+            <li class="step-item" data-step="4" data-state="idle">
+              <span class="step-num">4</span>
+              <div class="step-info">
+                <span class="step-label">RA6E2 Received</span>
+                <span class="step-detail" id="stepDetail4">Unverified</span>
+              </div>
+            </li>
+            <li class="step-item" data-step="5" data-state="idle">
+              <span class="step-num">5</span>
+              <div class="step-info">
+                <span class="step-label">RA6E2 App ACK</span>
+                <span class="step-detail" id="stepDetail5">Awaiting confirmation</span>
+              </div>
+            </li>
+          </ol>
+
+          <div class="latest-status-bar">
+            <div class="status-kv">
+              <span class="kv-label">LATEST REQUEST STATUS</span>
+              <strong class="kv-value" id="latestRequestStatus">No SOS sent in this session</strong>
+            </div>
+            <div class="status-kv">
+              <span class="kv-label">LAST REQUEST TIMESTAMP</span>
+              <strong class="kv-value mono" id="lastRequestTimestamp">--</strong>
+            </div>
+          </div>
+
+          <details class="raw-response-details">
+            <summary>Actual Backend Response Payload</summary>
+            <pre class="raw-response-pre mono" id="rawResponsePre">No backend response received yet.</pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           SECTION C: HARDWARE CONNECTION STATUS
+           ================================================================ -->
+      <section class="card card-hardware" aria-labelledby="hwHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="hwHeading" class="card-title">HARDWARE CONNECTION STATUS</h2>
+            <p class="card-subtitle">Live state reported by RA6E2; shows Unknown when unavailable</p>
+          </div>
+          <button type="button" class="btn-refresh" id="refreshTelemetryBtn" title="Poll backend /api/status">
+            Refresh
+          </button>
+        </div>
+
+        <ul class="hw-list">
+          <li class="hw-item">
+            <div class="hw-meta">
+              <span class="hw-name">DA16600MOD Wi-Fi Connection</span>
+              <span class="hw-detail">WLAN Association &amp; IP Link</span>
+            </div>
+            <span class="status-chip" id="hwWifiChip" data-state="unknown">Unknown</span>
+          </li>
+          <li class="hw-item">
+            <div class="hw-meta">
+              <span class="hw-name">DA16600MOD UART Communication</span>
+              <span class="hw-detail mono">SCI9: TX=P109 &bull; RX=P110 &bull; RST=P005</span>
+            </div>
+            <span class="status-chip" id="hwUartChip" data-state="unknown">Unknown</span>
+          </li>
+          <li class="hw-item">
+            <div class="hw-meta">
+              <span class="hw-name">Renesas RA6E2 Connection</span>
+              <span class="hw-detail">FPB-RA6E2 v2 Application Heartbeat</span>
+            </div>
+            <span class="status-chip" id="hwRa6e2Chip" data-state="unknown">Unknown</span>
+          </li>
+          <li class="hw-item">
+            <div class="hw-meta">
+              <span class="hw-name">nRF24L01+ Initialization</span>
+              <span class="hw-detail mono">Ch 100 &bull; 250 kbps &bull; Pipe 1 "NODE1"</span>
+            </div>
+            <span class="status-chip" id="hwNrfInitChip" data-state="unknown">Unknown</span>
+          </li>
+          <li class="hw-item">
+            <div class="hw-meta">
+              <span class="hw-name">nRF24L01+ Packet Reception</span>
+              <span class="hw-detail" id="hwNrfRxDetail">Arduino SOS Box RF Link (Unchanged)</span>
+            </div>
+            <span class="status-chip" id="hwNrfRxChip" data-state="unknown">Unknown</span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- ================================================================
+           SECTION E: MPU6050 SENSOR PANEL
+           ================================================================ -->
+      <section class="card card-mpu" aria-labelledby="mpuHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="mpuHeading" class="card-title">MPU6050 IMU TELEMETRY</h2>
+            <p class="card-subtitle mono">IICB0 (SCL=P100, SDA=P101, 0x68)</p>
+          </div>
+          <span class="status-chip" id="mpuConnChip" data-state="unknown">Unknown</span>
+        </div>
+
+        <div class="sensor-groups">
+          <div class="sensor-group">
+            <h3 class="group-label">ACCELEROMETER (g)</h3>
+            <div class="metric-row">
+              <div class="metric-box">
+                <span class="metric-axis">AX</span>
+                <span class="metric-val mono" id="mpuAx">--</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">AY</span>
+                <span class="metric-val mono" id="mpuAy">--</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">AZ</span>
+                <span class="metric-val mono" id="mpuAz">--</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sensor-group">
+            <h3 class="group-label">GYROSCOPE (&deg;/s)</h3>
+            <div class="metric-row">
+              <div class="metric-box">
+                <span class="metric-axis">GX</span>
+                <span class="metric-val mono" id="mpuGx">--</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">GY</span>
+                <span class="metric-val mono" id="mpuGy">--</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">GZ</span>
+                <span class="metric-val mono" id="mpuGz">--</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sensor-group">
+            <h3 class="group-label">ATTITUDE ESTIMATION</h3>
+            <div class="metric-row">
+              <div class="metric-box">
+                <span class="metric-axis">ROLL</span>
+                <span class="metric-val mono" id="mpuRoll">Unavailable</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">PITCH</span>
+                <span class="metric-val mono" id="mpuPitch">Unavailable</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-axis">YAW</span>
+                <span class="metric-val mono" id="mpuYaw">Not Implemented</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           SECTION F: UAV STATUS PANEL
+           ================================================================ -->
+      <section class="card card-uav" aria-labelledby="uavHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="uavHeading" class="card-title">UAV PROPULSION &amp; SYSTEM STATUS</h2>
+            <p class="card-subtitle">4&times; A2212/8T 1800KV &bull; 4&times; 30A SimonK ESC</p>
+          </div>
+          <span class="status-chip" id="uavArmedChip" data-state="unknown">Unknown</span>
+        </div>
+
+        <div class="motors-grid">
+          <div class="motor-card">
+            <span class="motor-label">MOTOR 1 (FR CCW)</span>
+            <span class="motor-pin mono">P409 / D5</span>
+            <strong class="motor-status" id="motor1Status">Unknown</strong>
+          </div>
+          <div class="motor-card">
+            <span class="motor-label">MOTOR 2 (RR CW)</span>
+            <span class="motor-pin mono">P408 / D3</span>
+            <strong class="motor-status" id="motor2Status">Unknown</strong>
+          </div>
+          <div class="motor-card">
+            <span class="motor-label">MOTOR 3 (RL CCW)</span>
+            <span class="motor-pin mono">P113 / D6</span>
+            <strong class="motor-status" id="motor3Status">Unknown</strong>
+          </div>
+          <div class="motor-card">
+            <span class="motor-label">MOTOR 4 (FL CW)</span>
+            <span class="motor-pin mono">P301 / D10</span>
+            <strong class="motor-status" id="motor4Status">Unknown</strong>
+          </div>
+        </div>
+
+        <div class="uav-specs-list">
+          <div class="uav-spec-row">
+            <span class="spec-label">ESC Driver Status</span>
+            <strong class="spec-val" id="escStatus">Unknown</strong>
+          </div>
+          <div class="uav-spec-row">
+            <span class="spec-label">Arming Safety State</span>
+            <strong class="spec-val" id="armedStatus">Unknown</strong>
+          </div>
+          <div class="uav-spec-row">
+            <span class="spec-label">Battery Voltage</span>
+            <strong class="spec-val mono" id="batteryVoltage">Not Implemented (No Sensor)</strong>
+          </div>
+          <div class="uav-spec-row">
+            <span class="spec-label">DA16600MOD Wi-Fi</span>
+            <strong class="spec-val" id="uavWifiStatus">Unknown</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           SECTION D: SOS EVENT HISTORY
+           ================================================================ -->
+      <section class="card card-history" aria-labelledby="historyHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="historyHeading" class="card-title">SOS EVENT HISTORY</h2>
+            <p class="card-subtitle">Auditable log of transmitted SOS requests and genuine RA6E2 acknowledgements</p>
+          </div>
+          <button type="button" class="btn-secondary-sm" id="clearHistoryBtn">Clear Log</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>Request ID</th>
+                <th>Message Type</th>
+                <th>Timestamp</th>
+                <th>Transmission Status</th>
+                <th>RA6E2 Acknowledgement</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <tr class="empty-row">
+                <td colspan="5">No SOS requests recorded yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>UAV Patient SOS &amp; Rescue Communication Dashboard &bull; Static Frontend (GitHub Pages Ready)</span>
+      <span id="lastPollFooter" class="mono">Last telemetry poll: Never</span>
+    </footer>
+  </div>
+
+  <!-- ================================================================
+       ENDPOINT CONFIGURATION MODAL
+       ================================================================ -->
+  <div class="modal-backdrop" id="configModal" role="dialog" aria-modal="true" aria-labelledby="configModalTitle" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="configModalTitle">Backend Endpoint Configuration</h2>
+        <button type="button" class="modal-close" id="closeConfigBtn" aria-label="Close settings">&times;</button>
+      </div>
+
+      <form id="configForm" class="modal-body">
+        <p class="modal-help">
+          GitHub Pages hosts static files only and cannot connect directly to your DA16600MOD hardware.
+          Enter the URL of your HTTP/HTTPS backend bridge that communicates with the DA16600MOD &rarr; SCI9 &rarr; RA6E2.
+          Settings are stored locally in your browser only.
+        </p>
+
+        <label class="field">
+          <span class="field-label">Backend Base URL</span>
+          <input
+            type="url"
+            id="cfgApiBaseUrl"
+            placeholder="https://your-uav-gateway.example.com or http://192.168.1.50:8080"
+            autocomplete="off"
+          />
+          <span class="field-hint">Leave blank to stay in NOT CONNECTED state. Endpoints used: <code>POST /api/sos</code> and <code>GET /api/status</code>.</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Optional API Bearer Token (Stored in Browser Only)</span>
+          <input
+            type="password"
+            id="cfgApiToken"
+            placeholder="Leave empty if unauthenticated local bridge"
+            autocomplete="off"
+          />
+          <span class="field-hint">Sent as <code>Authorization: Bearer &lt;token&gt;</code>. Never stored in repository source files.</span>
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">SOS Timeout (ms)</span>
+            <input type="number" id="cfgTimeoutMs" min="1500" max="30000" step="500" value="8000" />
+          </label>
+          <label class="field">
+            <span class="field-label">Status Poll Interval (ms)</span>
+            <input type="number" id="cfgPollMs" min="1000" max="60000" step="500" value="3000" />
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary-sm" id="disconnectConfigBtn">Disconnect / Clear</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn-secondary-sm" id="cancelConfigBtn">Cancel</button>
+            <button type="submit" class="btn-primary-sm">Save &amp; Connect</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/api-client.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

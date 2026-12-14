@@ -1,0 +1,12 @@
+# Python / OS / Editor artifacts
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local backend environment & secrets (never commit credentials)
+.env
+backend/.env
+*.local.json
