@@ -160,3 +160,25 @@ A ready-to-run Python companion bridge is included in [`backend/server.py`](back
 1. Verify physical wiring on **FPB-RA6E2 PMOD1**: `SCI9 TX=P109`, `RX=P110`, `RESET=P005`, `3.3V` (≥ 400 mA supply), and `GND`.
 2. Ensure the RA6E2 firmware connects the DA16600MOD to the same Wi-Fi LAN as your backend host and opens a TCP client (or MQTT link) to `<laptop-ip>:5000`.
 3. In the RA6E2 firmware, parse incoming SOS JSON lines (`request_id`, `message_code`, `message_type`), validate `message_code` ∈ `{0, 1, 2}`, keep motors disarmed, and write back the application ACK JSON line (`{"request_id":"...","status":"received","device":"RA6E2","message_type":"..."}`) over `SCI9` → DA16600MOD.
+
+
+## 8. New Digital Twin Dashboard (added)
+
+The interactive responsive UAV digital-twin view is available in `digital-twin/`:
+
+- Open `digital-twin/index.html` from the repository, or deploy the repository root with GitHub Pages and visit `/digital-twin/`.
+- Three.js F450-style 3D model with orbit/zoom interaction.
+- Uses the existing `GET /api/status` and `POST /api/sos` backend routes.
+- Does not replace the original root SOS dashboard.
+
+### Important: Wi-Fi flight control is not enabled yet
+
+The existing bridge currently implements SOS dispatch and status telemetry. It does not provide a flight-command API, exclusive control lease, command acknowledgement routing, or RA6E2 flight-command parser. Therefore the new Flight Control UI is intentionally locked and sends no motor or flight commands. Real UAV control requires those backend and firmware features plus tested MCU-side failsafes. Do not enable ESC outputs or attach propellers during development.
+
+### Publish the Digital Twin page
+
+In GitHub, open **Settings → Pages** and ensure the source is **Deploy from a branch**, branch **main**, folder **/(root)**. After GitHub Pages reports the site as published, the Digital Twin URL is:
+
+`https://ravina-shan.github.io/SOS_box_dashboard/digital-twin/`
+
+GitHub Pages hosts only the static frontend. The laptop/Python hardware bridge must still run separately and be reachable over an authenticated HTTPS endpoint when the page is loaded over HTTPS.
