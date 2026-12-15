@@ -1,86 +1,83 @@
 /**
- * Runtime configuration and protocol constants for UAV Patient SOS Dashboard.
- * IMPORTANT: Never commit Wi-Fi credentials, passwords, or private API tokens here.
+ * Runtime session & protocol constants for UAV SOS Rescue Digital Twin & GCS.
+ * Security: No Wi-Fi SSIDs, passwords, or private API secrets are stored in repo code.
  */
 (function (global) {
   "use strict";
 
-  const STORAGE_KEY_CONFIG = "uav_sos_dashboard_config_v1";
-  const STORAGE_KEY_HISTORY = "uav_sos_event_history_v1";
+  const STORAGE_KEY_SESSION = "uav_gcs_session_v2";
+  const STORAGE_KEY_SOS_LOG = "uav_gcs_sos_history_v2";
 
   const SOS_MESSAGES = Object.freeze({
-    0: Object.freeze({ code: 0, type: "EMERGENCY", label: "EMERGENCY" }),
-    1: Object.freeze({ code: 1, type: "MEDICINE", label: "MEDICINE" }),
-    2: Object.freeze({ code: 2, type: "BASIC NEEDS", label: "BASIC NEEDS" })
+    0: Object.freeze({ code: 0, type: "EMERGENCY", priority: "HIGHEST" }),
+    1: Object.freeze({ code: 1, type: "MEDICINE", priority: "URGENT" }),
+    2: Object.freeze({ code: 2, type: "BASIC AMENITIES", priority: "STANDARD" })
   });
 
-  const DEFAULT_CONFIG = Object.freeze({
-    apiBaseUrl: "",
-    apiToken: "",
-    sosTimeoutMs: 8000,
-    statusPollMs: 3000
-  });
+  function detectDefaultDeviceType() {
+    const mobileUa = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const narrow = global.matchMedia && global.matchMedia("(max-width: 900px)").matches;
+    return (mobileUa || narrow) ? "MOBILE" : "LAPTOP";
+  }
+
+  function makeDeviceId() {
+    if (global.crypto && typeof global.crypto.randomUUID === "function") {
+      return "DEV-" + global.crypto.randomUUID().slice(0, 8).toUpperCase();
+    }
+    return "DEV-" + Math.random().toString(36).slice(2, 10).toUpperCase();
+  }
 
   function normalizeBaseUrl(rawUrl) {
-    if (typeof rawUrl !== "string") {
-      return "";
-    }
-    const trimmed = rawUrl.trim();
-    if (!trimmed) {
-      return "";
-    }
-    return trimmed.replace(/\/+$/, "");
+    if (typeof rawUrl !== "string") return "";
+    return rawUrl.trim().replace(/\/+$/, "");
   }
 
-  function clampNumber(val, min, max, fallback) {
-    const n = Number(val);
-    if (!Number.isFinite(n)) {
-      return fallback;
-    }
-    return Math.min(max, Math.max(min, Math.round(n)));
-  }
+  function loadSession() {
+    const defType = detectDefaultDeviceType();
+    const defaults = {
+      deviceId: makeDeviceId(),
+      deviceType: defType,
+      deviceName: defType === "MOBILE" ? "Mobile-GCS" : "Laptop-GCS",
+      apiBaseUrl: "",
+      apiToken: ""
+    };
 
-  function loadConfig() {
     try {
-      const raw = global.localStorage.getItem(STORAGE_KEY_CONFIG);
+      const raw = global.localStorage.getItem(STORAGE_KEY_SESSION);
       if (!raw) {
-        return Object.assign({}, DEFAULT_CONFIG);
+        global.localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(defaults));
+        return defaults;
       }
       const parsed = JSON.parse(raw);
       return {
+        deviceId: typeof parsed.deviceId === "string" && parsed.deviceId ? parsed.deviceId : defaults.deviceId,
+        deviceType: parsed.deviceType === "MOBILE" ? "MOBILE" : "LAPTOP",
+        deviceName: typeof parsed.deviceName === "string" && parsed.deviceName.trim() ? parsed.deviceName.trim() : defaults.deviceName,
         apiBaseUrl: normalizeBaseUrl(parsed.apiBaseUrl),
-        apiToken: typeof parsed.apiToken === "string" ? parsed.apiToken : "",
-        sosTimeoutMs: clampNumber(parsed.sosTimeoutMs, 1500, 30000, DEFAULT_CONFIG.sosTimeoutMs),
-        statusPollMs: clampNumber(parsed.statusPollMs, 1000, 60000, DEFAULT_CONFIG.statusPollMs)
+        apiToken: typeof parsed.apiToken === "string" ? parsed.apiToken : ""
       };
     } catch (_err) {
-      return Object.assign({}, DEFAULT_CONFIG);
+      return defaults;
     }
   }
 
-  function saveConfig(nextCfg) {
-    const sanitized = {
-      apiBaseUrl: normalizeBaseUrl(nextCfg.apiBaseUrl),
-      apiToken: typeof nextCfg.apiToken === "string" ? nextCfg.apiToken.trim() : "",
-      sosTimeoutMs: clampNumber(nextCfg.sosTimeoutMs, 1500, 30000, DEFAULT_CONFIG.sosTimeoutMs),
-      statusPollMs: clampNumber(nextCfg.statusPollMs, 1000, 60000, DEFAULT_CONFIG.statusPollMs)
+  function saveSession(next) {
+    const cur = loadSession();
+    const updated = {
+      deviceId: cur.deviceId,
+      deviceType: next.deviceType === "MOBILE" ? "MOBILE" : "LAPTOP",
+      deviceName: (next.deviceName || cur.deviceName || "Operator").trim().slice(0, 32),
+      apiBaseUrl: normalizeBaseUrl(next.apiBaseUrl),
+      apiToken: typeof next.apiToken === "string" ? next.apiToken.trim() : ""
     };
-    global.localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(sanitized));
-    return sanitized;
+    global.localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(updated));
+    return updated;
   }
 
-  function clearConfig() {
-    global.localStorage.removeItem(STORAGE_KEY_CONFIG);
-    return Object.assign({}, DEFAULT_CONFIG);
-  }
-
-  global.UavConfig = Object.freeze({
-    STORAGE_KEY_HISTORY,
+  global.GcsConfig = Object.freeze({
+    STORAGE_KEY_SOS_LOG,
     SOS_MESSAGES,
-    DEFAULT_CONFIG,
-    normalizeBaseUrl,
-    loadConfig,
-    saveConfig,
-    clearConfig
+    loadSession,
+    saveSession
   });
 })(window);

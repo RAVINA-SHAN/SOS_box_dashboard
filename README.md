@@ -1,162 +1,138 @@
-# UAV Patient SOS & Rescue Communication Dashboard
+# UAV SOS Rescue Digital Twin & Wi-Fi Ground Control Station (GCS)
 
-Responsive web dashboard for dispatching patient SOS requests (**EMERGENCY**, **MEDICINE**, **BASIC NEEDS**) over Wi-Fi to a **DA16600MOD** module and **Renesas FPB-RA6E2 v2** flight controller, with strict end-to-end application-level acknowledgement verification.
+Complete unified **UAV SOS Rescue Digital Twin and Wi-Fi Ground Control Station** for the **Renesas FPB-RA6E2 v2 + DA16600 + NRF24L01 + MPU6050 F450 Quadcopter** VLSI Design Contest project.
 
 ---
 
-## 1. Communication Architecture
+## 1. System Architecture
 
 ```text
-Mobile / Laptop Browser
-  └──► GitHub Pages Static Frontend (HTML / CSS / JS)
-         └──► HTTPS/HTTP Backend Bridge (POST /api/sos, GET /api/status)
-                └──► DA16600MOD Wi-Fi Module
-                       └──► UART SCI9 (TX=P109, RX=P110, RST=P005)
-                              └──► Renesas FPB-RA6E2 v2 Application
-                                     └──► Genuine RA6E2 JSON ACK
+LAPTOP / MOBILE BROWSER (http://127.0.0.1:8080 or http://<LAPTOP_IP>:8080)
+        |  Wi-Fi: HTTP REST + WebSocket (/ws) + PWA
+        v
+PYTHON FLASK + WEBSOCKET BACKEND (backend/server.py on 0.0.0.0:8080)
+        |  TCP Socket (Port 5000, newline-delimited JSON)
+        v
+DA16600 WI-FI MODULE (PMOD1 SCI9: TX=P109, RX=P110, RST=P005 @ 115200 8N1)
+        |
+        v
+RENESAS FPB-RA6E2 (R7FA6E2BB3CFM)
+        |
+        +------------------------------+
+        |                              |
+        v                              v
+   MPU6050 IMU (IICB0 P100/P101)  NRF24L01 (SW-SPI Ch100 250kbps "NODE1")
+        |                              |
+        v                              v
+  Flight Control & Safety         Arduino UNO SOS Box (3 Buttons)
+        |
+        v
+  4x 30A SimonK ESCs + A2212/8T 1800KV Motors (Disarmed by Default)
 ```
-
-### Strict 5-Stage Status Tracking
-The dashboard never treats an HTTP `200` or Wi-Fi connection as proof that the RA6E2 received the SOS. Each request tracks five separate stages:
-1. **Button Clicked** — Operator pressed SOS (`0`, `1`, or `2`) and generated a unique `request_id`.
-2. **HTTP Request Sent** — `POST /api/sos` transmitted to the configured backend endpoint.
-3. **DA16600MOD Received** — Bridge confirmed delivery to the DA16600MOD hardware link.
-4. **RA6E2 Received** — Payload delivered over `SCI9` UART to the Renesas RA6E2.
-5. **RA6E2 App ACK** — Validated response matching `request_id`, `status: "received"`, and `device: "RA6E2"`.
 
 ---
 
-## 2. Preserved Hardware Configuration
+## 2. Dashboard Pages (4 Views)
 
-| Subsystem | Interface / Pins | Notes |
+1. **FLIGHT CONTROL** — Exclusive Laptop/Mobile control ownership (`Request`, `Handover`, `Release`), `ARM`/`DISARM`/`TAKEOFF`/`LAND`/`RETURN TO HOME`/`EMERGENCY STOP`, Directional Control Pad (`FORWARD`, `LEFT`, `HOVER`, `RIGHT`, `BACKWARD`, `ASCEND`, `DESCEND`), live parameters (`N/A` if unsupported), and command lifecycle/ACK viewer.
+2. **DIGITAL TWIN** — Interactive Three.js F450 quadcopter with 10 selectable components (Frame, Motors, ESCs, Propellers, RA6E2, DA16600, NRF24L01, MPU6050, 3S LiPo Battery, Antennas), camera presets (`Front`, `Side`, `Top`, `Reset`), zoom/rotate, component connection inspector, and clear separation between simulated rotor preview and actual MPU6050 attitude.
+3. **SOS RESCUE** — Dedicated SOS dispatch (`EMERGENCY`, `MEDICINE`, `BASIC AMENITIES`), 6-stage lifecycle (`Submitted`, `Sent to controller`, `Acknowledged`, `Rescue in progress`, `Completed`, `Failed`), NRF24L01 SOS Box reception status, and full SOS history table.
+4. **SYSTEM STATUS** — RA6E2, DA16600, NRF24L01, MPU6050 raw + attitude telemetry, Wi-Fi/TCP port 5000 status, battery status, and live diagnostics log stream.
+
+---
+
+## 3. Bidirectional TCP Command & Telemetry Protocol (Port 5000)
+
+All messages over TCP port `5000` (bridged by DA16600 `AT+TRTC` / `+TRDTC` / `\x1BS1` over `SCI9`) use **newline-delimited JSON** (`\n`).
+
+### A. Flight Command (`Backend -> RA6E2`)
+```json
+{
+  "message_type": "FLIGHT_COMMAND",
+  "command_id": "CMD-0001",
+  "command": "HOVER",
+  "source": "LAPTOP",
+  "sequence_number": 1
+}
+```
+### B. Command Acknowledgement (`RA6E2 -> Backend`)
+```json
+{
+  "message_type": "COMMAND_ACK",
+  "command_id": "CMD-0001",
+  "status": "REJECTED",
+  "controller_status": "CONNECTED",
+  "reason": "MOTORS_DISARMED"
+}
+```
+Supported ACK `status` values: `ACCEPTED`, `EXECUTED`, `REJECTED`, `TIMED_OUT` (backend timeout if RA6E2 does not respond).
+
+### C. SOS Request & Acknowledgement
+- `Backend -> RA6E2`: `{"message_type":"SOS_REQUEST","request_id":"SOS-...","message_code":0,"sos_type":"EMERGENCY","source":"MOBILE_DASHBOARD"}`
+- `RA6E2 -> Backend`: `{"request_id":"SOS-...","status":"received","device":"RA6E2","message_type":"EMERGENCY","message_code":0,"source":"PHONE"}`
+
+### D. Live Telemetry (`RA6E2 -> Backend`, 1 Hz + on events)
+```json
+{
+  "message_type": "TELEMETRY",
+  "mission": "STANDBY_NO_ACTIVE_SOS",
+  "hardware": {"da16600_wifi": true, "da16600_uart": true, "ra6e2_connected": true, "nrf24_initialized": true, "nrf24_packet_received": false, "nrf24_last_msg": "NONE", "wifi_ip": "192.168.1.45"},
+  "mpu6050": {"connected": true, "ax_g": 0.01, "ay_g": -0.01, "az_g": 1.00, "gx_dps": 0.1, "gy_dps": -0.1, "gz_dps": 0.0, "roll_deg": 0.4, "pitch_deg": -0.2},
+  "uav": {"esc_status": "DISABLED_SAFETY_LOCK", "armed": false, "flight_mode": "DISARMED", "battery_voltage": null}
+}
+```
+
+---
+
+## 4. Installation, Running & Laptop/Mobile Access
+
+### Requirements
+- Python 3.10+ with `flask` and `simple-websocket` installed.
+- Renesas e2 studio / ARM GCC toolchain for `D:\Renesas\RA\e2studio_v2026-07_fsp_v6.6.0\eclipse\wifi`.
+
+### Start Backend + Unified GCS Server
+```powershell
+# Optional operator token (recommended on shared Wi-Fi)
+$env:UAV_API_TOKEN = "choose-a-strong-token"
+python D:\SOS_box_dashboard\backend\server.py --http-host 0.0.0.0 --http-port 8080 --hw-port 5000
+```
+
+### Laptop & Mobile Access
+1. Connect laptop, mobile phone, and DA16600MOD to the **same 2.4 GHz Wi-Fi network**.
+2. On **Laptop**, open `http://127.0.0.1:8080`.
+3. Find your laptop's LAN IP (`ipconfig`), then on **Mobile**, open `http://<LAPTOP_IP>:8080`. (Install as a PWA via **Add to Home Screen** if desired.)
+4. If `UAV_API_TOKEN` is set, click **Auth & Device** in the top bar on each device and enter the token + device role (`LAPTOP` / `MOBILE`).
+5. **Windows Firewall:** Allow inbound TCP ports `8080` (HTTP/WebSocket) and `5000` (DA16600MOD TCP client).
+6. **Firmware Wi-Fi Config:** Set `WIFI_CFG_AP_SSID`, `WIFI_CFG_AP_PASSPHRASE`, and `WIFI_CFG_DASH_TCP_HOST` (your `<LAPTOP_IP>`) locally in `wifi_driver.h` before flashing RA6E2 — **never commit credentials to git**.
+
+---
+
+## 5. Safety Validation Checklist & Testing Procedure
+
+- [x] `ENABLE_ESC_OUTPUTS = 0` in `board_init.h` (GPT ESC timers remain unopened by default).
+- [x] `MOTOR_OUTPUT_TEST_MODE = 1` in `motor_control.h` (hardware PWM clamped to `1000 us`).
+- [x] `ARM` rejected by RA6E2 while `ENABLE_ESC_OUTPUTS == 0` (`ESC_OUTPUTS_DISABLED_SAFETY_LOCK`).
+- [x] `TAKEOFF`, `LAND`, `RETURN_TO_HOME` rejected by RA6E2 (`AUTONOMOUS_GPS_BARO_NOT_IMPLEMENTED`).
+- [x] `ASCEND`, `DESCEND`, `FORWARD`, `BACKWARD`, `LEFT`, `RIGHT`, `HOVER` rejected while disarmed (`MOTORS_DISARMED`).
+- [x] `EMERGENCY_STOP` bypasses ownership lock, disarms motors, latches `emergency_stop`, and sets `MISSION_FAILSAFE_LOCKED`.
+- [x] MCU communication-loss failsafe (`WIFI_COMMS_FAILSAFE_MS = 3000 ms`) triggers `motor_control_emergency_stop()` if armed & link drops.
+- [x] Watchdog (`r_wdt` ~2.68 s) active and fed safely around AT calls.
+- [ ] **Bench Test (Propellers Removed):** Verify `DA16600` AP association, TCP port `5000` connection, 1 Hz telemetry on WebSocket, SOS codes `0/1/2` ACK, NRF24L01 Arduino UNO SOS Box RX, and `EMERGENCY_STOP` / `REJECTED` flight command ACKs.
+
+---
+
+## 6. Implementation Status Table
+
+| Feature / Subsystem | Status | Notes |
 | :--- | :--- | :--- |
-| **Main Controller** | Renesas `FPB-RA6E2 v2` (`R7FA6E2BB3CFM`) | Watchdog & safety locks active |
-| **DA16600MOD (PMOD1)** | `SCI9` — `TX=P109`, `RX=P110`, `RST=P005` @ `115200 8N1` | Wi-Fi/UART bridge |
-| **nRF24L01+ (SW-SPI)** | `CE=P403 (D9)`, `CSN=P006 (D8)`, `SCK=P008 (D7)`, `MOSI=P105 (D2)`, `MISO=P500 (D4)` | Preserved (`Ch 100`, `250 kbps`, `"NODE1"`) |
-| **Arduino SOS Box** | 3 push buttons + nRF24L01+ | Existing RF link unchanged |
-| **MPU6050 IMU** | `IICB0` — `SCL=P100`, `SDA=P101` (`0x68`) | Real telemetry only; no fake values |
-| **Motors & ESCs** | 4× `A2212/8T 1800KV` + 4× `30A SimonK` (`P409`, `P408`, `P113`, `P301`) | **Disarmed by default** (`ENABLE_ESC_OUTPUTS = 0`) |
-
----
-
-## 3. Configuration Instructions (No Secrets in Source)
-
-The repository contains **zero Wi-Fi passwords, API keys, or private tokens**.
-
-1. Open the dashboard in your browser.
-2. Click **Endpoint Setup** in the top header (or **Configure** in the `NOT CONNECTED` banner).
-3. Enter:
-   - **Backend Base URL**: e.g. `https://uav-bridge.yourdomain.com` (or `http://127.0.0.1:8080` for local laptop testing).
-   - **Optional API Bearer Token**: stored only in your browser's `localStorage` and sent via `Authorization: Bearer <token>`.
-   - **SOS Timeout (ms)** and **Status Poll Interval (ms)**.
-4. Click **Save & Connect**.
-5. Leave the URL blank (or click **Disconnect / Clear**) to return cleanly to the `NOT CONNECTED` state.
-
----
-
-## 4. GitHub Pages Deployment Instructions
-
-1. Create a GitHub repository and push the contents of `D:\SOS_box_dashboard` (excluding `.env` / local secrets, already ignored by `.gitignore`):
-   ```powershell
-   cd D:\SOS_box_dashboard
-   git init
-   git add index.html css js backend README.md .gitignore .nojekyll
-   git commit -m "Initial UAV Patient SOS dashboard"
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
-   git push -u origin main
-   ```
-2. On GitHub, open **Settings → Pages**.
-3. Under **Build and deployment**, select:
-   - **Source**: `Deploy from a branch`
-   - **Branch**: `main` / `/ (root)`
-4. Click **Save**. GitHub Pages will publish at `https://<your-username>.github.io/<your-repo>/`.
-
----
-
-## 5. Backend Integration Contract
-
-Your backend must expose two JSON endpoints with CORS enabled for your GitHub Pages origin.
-
-### `POST /api/sos`
-Request sent by the dashboard:
-```json
-{
-  "request_id": "SOS-7F9A2C1B4E08",
-  "message_code": 0,
-  "message_type": "EMERGENCY",
-  "source": "MOBILE_DASHBOARD"
-}
-```
-Allowed `message_code` values:
-- `0` → `EMERGENCY`
-- `1` → `MEDICINE`
-- `2` → `BASIC NEEDS`
-
-Expected response **only after the RA6E2 application processes the message**:
-```json
-{
-  "request_id": "SOS-7F9A2C1B4E08",
-  "status": "received",
-  "device": "RA6E2",
-  "message_type": "EMERGENCY",
-  "da16600_received": true,
-  "ra6e2_received": true
-}
-```
-If the DA16600MOD or RA6E2 does not respond, return HTTP `503` or `504` with `"error"` so the dashboard displays the true failure/timeout.
-
-### `GET /api/status`
-Returns real hardware, MPU6050, and UAV state. Omit or set fields to `null` when unavailable—the dashboard displays `Unknown` or `Unavailable` rather than fabricating telemetry:
-```json
-{
-  "hardware": {
-    "da16600_wifi": true,
-    "da16600_uart": true,
-    "ra6e2_connected": true,
-    "nrf24_initialized": true,
-    "nrf24_packet_received": false
-  },
-  "mpu6050": {
-    "connected": true,
-    "ax_g": 0.012,
-    "ay_g": -0.004,
-    "az_g": 0.998,
-    "gx_dps": 0.15,
-    "gy_dps": -0.08,
-    "gz_dps": 0.02,
-    "roll_deg": null,
-    "pitch_deg": null,
-    "yaw_deg": null
-  },
-  "uav": {
-    "motors": ["Disarmed", "Disarmed", "Disarmed", "Disarmed"],
-    "esc_status": "Disabled (Safety Lock)",
-    "armed": false,
-    "battery_voltage": null,
-    "wifi_status": "Associated"
-  }
-}
-```
-
-A ready-to-run Python companion bridge is included in [`backend/server.py`](backend/server.py).
-
----
-
-## 6. Mobile Access Instructions (Important HTTPS Note)
-
-- GitHub Pages always loads over **`https://`**.
-- Mobile browsers block `https://` pages from making `fetch()` calls to insecure `http://192.168.x.x` LAN addresses (**Mixed Content** security policy).
-- To access your local laptop bridge from a mobile phone on GitHub Pages:
-  1. Start `backend/server.py` on your laptop with `UAV_API_TOKEN` set.
-  2. Expose port `8080` over **HTTPS** using a secure tunnel (e.g., Cloudflare Tunnel `cloudflared tunnel --url http://127.0.0.1:8080`, Tailscale Funnel, or an HTTPS reverse proxy on your LAN).
-  3. Open your GitHub Pages URL on your mobile phone, tap **Endpoint Setup**, paste the `https://...` tunnel URL and your Bearer token, and save.
-  4. Alternatively, if testing offline on a local Wi-Fi network without internet, serve this folder locally over HTTP on your laptop (`python -m http.server 8000` inside `D:\SOS_box_dashboard`) and open `http://<laptop-lan-ip>:8000` on your phone with `http://<laptop-lan-ip>:8080` as the backend endpoint.
-
----
-
-## 7. Connecting DA16600MOD & Renesas RA6E2
-
-1. Verify physical wiring on **FPB-RA6E2 PMOD1**: `SCI9 TX=P109`, `RX=P110`, `RESET=P005`, `3.3V` (≥ 400 mA supply), and `GND`.
-2. Ensure the RA6E2 firmware connects the DA16600MOD to the same Wi-Fi LAN as your backend host and opens a TCP client (or MQTT link) to `<laptop-ip>:5000`.
-3. In the RA6E2 firmware, parse incoming SOS JSON lines (`request_id`, `message_code`, `message_type`), validate `message_code` ∈ `{0, 1, 2}`, keep motors disarmed, and write back the application ACK JSON line (`{"request_id":"...","status":"received","device":"RA6E2","message_type":"..."}`) over `SCI9` → DA16600MOD.
+| **5-Page White/Navy Responsive Dashboard & PWA** | **Newly Implemented** | [index.html](index.html), [css/styles.css](css/styles.css), [manifest.webmanifest](manifest.webmanifest), [sw.js](sw.js) |
+| **Three.js 3D F450 Digital Twin (10 Selectable Parts)** | **Newly Implemented** | [js/digital-twin.js](js/digital-twin.js) with offline `three.min.js` |
+| **Python Flask + WebSocket + TCP 5000 Backend** | **Modified / Extended** | [backend/server.py](backend/server.py) preserves `/api/status`, `/api/sos`, adds `/ws`, `/api/flight/command`, `/api/control/*` |
+| **Laptop & Mobile Exclusive Control Ownership** | **Newly Implemented** | Request / Handover / Release + server-side `403`/`409` conflict enforcement |
+| **DA16600 Baremetal TCP Client (Port 5000)** | **Already Implemented (Stage 3B)** | Verified FSP `AT+TRTC` / `\x1BS1` / `+TRDTC` / `+TRXTC` / `AT+TRTRM=1` |
+| **SOS Wi-Fi & NRF24L01 Protocol (`0/1/2`)** | **Preserved & Extended** | `nrf24l01.c/.h` untouched; genuine RA6E2 ACK required |
+| **RA6E2 `FLIGHT_COMMAND` Parser, Safety Lock & Failsafe** | **Modified / Extended** | [hardware_monitor.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/hardware_monitor.c), [dashboard_comm.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/dashboard_comm.c), [hal_entry.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/hal_entry.c) |
+| **MPU6050 50 Hz Sampling & Roll/Pitch Complementary Filter** | **Already Implemented** | Real readings streamed at 1 Hz; Yaw angle remains `N/A` (no magnetometer) |
+| **3S LiPo Battery Voltage Sensor (`AN000 / P000`)** | **Not Yet Supported by Hardware/Firmware** | `BATTERY_MONITOR_ENABLED = 0`; reports `N/A` until resistor divider + ADC driver are wired |
+| **Autonomous `TAKEOFF` / `LAND` / `RTH` / Altitude Hold** | **Not Yet Supported by Firmware** | No GPS or barometer installed; safely rejected by RA6E2 |
+| **Hardware-in-the-Loop Bench Validation** | **Requires Hardware Testing** | Flash `ROVER_UAV.srec` with Wi-Fi SSID/host set and test with propellers removed |

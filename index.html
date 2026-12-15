@@ -3,469 +3,499 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#2563eb" />
-  <meta
-    name="description"
-    content="UAV-Based Patient SOS and Rescue Communication Dashboard for Renesas FPB-RA6E2 and DA16600MOD"
-  />
-  <title>UAV Patient SOS &amp; Rescue System</title>
+  <meta name="theme-color" content="#0f294a" />
+  <meta name="description" content="UAV SOS Rescue Digital Twin and Wi-Fi Ground Control Station for Renesas RA6E2" />
+  <title>UAV SOS Rescue Digital Twin &amp; Wi-Fi GCS</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="assets/uav-icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="gcs-layout">
     <!-- ================================================================
-         SECTION A: HEADER
+         LEFT SIDEBAR NAVIGATION (LAPTOP)
          ================================================================ -->
-    <header class="top-header" role="banner">
-      <div class="header-brand">
-        <div class="brand-badge" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2L12 6" />
-            <path d="M12 18L12 22" />
-            <path d="M4.93 4.93L7.76 7.76" />
-            <path d="M16.24 16.24L19.07 19.07" />
-            <circle cx="12" cy="12" r="4" />
-            <path d="M2 12H6" />
-            <path d="M18 12H22" />
-          </svg>
-        </div>
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <img src="assets/uav-icon.svg" alt="" class="brand-logo" width="38" height="38" />
         <div>
-          <h1 class="project-title">UAV PATIENT SOS &amp; RESCUE SYSTEM</h1>
-          <p class="project-subtitle">Renesas FPB-RA6E2 &bull; DA16600MOD Wi-Fi/UART &bull; nRF24L01+ Rescue Link</p>
+          <div class="brand-title">UAV SOS GCS</div>
+          <div class="brand-sub">Digital Twin v2.0</div>
         </div>
       </div>
 
-      <div class="header-telemetry">
-        <div class="header-pill" id="systemStatusPill" data-state="disconnected">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="pill-label">SYSTEM:</span>
-          <strong id="systemStatusText">NOT CONNECTED</strong>
-        </div>
-
-        <div class="header-pill" id="networkStatusPill" data-state="unknown">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="pill-label">LINK:</span>
-          <strong id="networkStatusText">Endpoint Unconfigured</strong>
-        </div>
-
-        <div class="header-clock" aria-live="off">
-          <span class="clock-label">LOCAL TIME</span>
-          <time id="currentDateTime" class="mono">--</time>
-        </div>
-
-        <button type="button" class="btn-config" id="openConfigBtn" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-          <span>Endpoint Setup</span>
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item is-active" data-page="flight">
+          <span class="nav-icon" aria-hidden="true">&#9992;</span>
+          <span>FLIGHT CONTROL</span>
         </button>
-      </div>
-    </header>
+        <button type="button" class="nav-item" data-page="twin">
+          <span class="nav-icon" aria-hidden="true">&#9670;</span>
+          <span>DIGITAL TWIN</span>
+        </button>
+        <button type="button" class="nav-item" data-page="sos">
+          <span class="nav-icon" aria-hidden="true">&#9888;</span>
+          <span>SOS RESCUE</span>
+        </button>
+        <button type="button" class="nav-item" data-page="system">
+          <span class="nav-icon" aria-hidden="true">&#9881;</span>
+          <span>SYSTEM STATUS</span>
+        </button>
+      </nav>
 
-    <!-- Non-connected / Mixed-content warning banner -->
-    <div class="alert-banner" id="endpointBanner" role="status">
-      <div class="alert-banner-content">
-        <span class="alert-badge">NOT CONNECTED</span>
-        <span id="endpointBannerText">
-          No backend communication endpoint is configured. Click <strong>Endpoint Setup</strong> to connect to your DA16600MOD / RA6E2 HTTP bridge. No simulated responses will be generated.
-        </span>
+      <div class="sidebar-footer">
+        <div class="sidebar-badge" id="sidebarDeviceBadge">
+          <span class="badge-k">DEVICE</span>
+          <strong id="sidebarDeviceLabel">LAPTOP</strong>
+        </div>
+        <div class="sidebar-badge">
+          <span class="badge-k">OWNER</span>
+          <strong id="sidebarOwnerLabel">NONE</strong>
+        </div>
       </div>
-      <button type="button" class="btn-banner" id="bannerConfigBtn">Configure</button>
+    </aside>
+
+    <!-- ================================================================
+         MAIN WORKSPACE
+         ================================================================ -->
+    <div class="main-column">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-title-wrap">
+          <h1 class="topbar-title">UAV SOS RESCUE DIGITAL TWIN &amp; WI-FI GCS</h1>
+          <p class="topbar-sub">F450 Quadcopter &bull; Renesas RA6E2 &bull; DA16600 &bull; NRF24L01 &bull; MPU6050</p>
+        </div>
+
+        <div class="topbar-status">
+          <span class="pill" id="pillWs" data-state="warn">
+            <span class="dot"></span>
+            <span>WS: <strong id="topWsText">Connecting</strong></span>
+          </span>
+          <span class="pill" id="pillTcp" data-state="err">
+            <span class="dot"></span>
+            <span>RA6E2 TCP: <strong id="topTcpText">OFFLINE</strong></span>
+          </span>
+          <span class="pill" id="pillOwner" data-state="neutral">
+            <span>OWNER: <strong id="topOwnerText">NONE</strong></span>
+          </span>
+          <time class="topbar-clock mono" id="topClock">--</time>
+          <button type="button" class="btn-outline" id="openSessionModalBtn">Auth &amp; Device</button>
+        </div>
+      </header>
+
+      <main class="content-area">
+        <!-- Shown on GitHub Pages when backend URL is not configured yet -->
+        <div class="gh-pages-banner" id="backendConfigBanner" hidden>
+          <div>
+            <strong>NOT CONNECTED:</strong> Hosted static pages (GitHub Pages) require your HTTPS backend URL.
+            Click <strong>Auth &amp; Device</strong> to enter your Flask bridge URL, or open your local bridge directly on port <code>8080</code>.
+          </div>
+          <button type="button" class="btn-primary-sm" id="bannerOpenConfigBtn">Configure Backend</button>
+        </div>
+
+        <!-- ============================================================
+             PAGE 1: FLIGHT CONTROL
+             ============================================================ -->
+        <section class="page-view is-active" id="page-flight" aria-label="Flight Control">
+          <div class="flight-layout">
+            <!-- Control Ownership & Basic Controls -->
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">CONTROL OWNERSHIP &amp; SAFETY</h2>
+                  <p class="card-sub">Only one device can command the UAV at a time</p>
+                </div>
+                <span class="chip" id="fcOwnerChip" data-state="neutral">Owner: NONE</span>
+              </div>
+
+              <div class="ownership-bar">
+                <div class="ownership-info">
+                  <div>Current Controller: <strong id="fcOwnerDetail">NONE</strong></div>
+                  <div class="muted-text">This Client: <span class="mono" id="fcSelfLabel">--</span></div>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn-primary-sm" id="btnReqControl">Request Control</button>
+                  <button type="button" class="btn-sm" id="btnHandoverControl">Handover</button>
+                  <button type="button" class="btn-sm" id="btnReleaseControl">Release</button>
+                </div>
+              </div>
+
+              <div class="safety-banner">
+                <strong>Safety Enforcement Active:</strong> RA6E2 starts with ESC outputs disabled and motors disarmed.
+                Autonomous takeoff/landing/RTH require GPS/barometer sensors not yet fitted and are safely rejected by the MCU.
+              </div>
+
+              <div class="flight-primary-actions">
+                <button type="button" class="fc-btn fc-arm" data-fc-cmd="ARM">ARM</button>
+                <button type="button" class="fc-btn fc-disarm" data-fc-cmd="DISARM">DISARM</button>
+                <button type="button" class="fc-btn fc-action" data-fc-cmd="TAKEOFF">TAKEOFF</button>
+                <button type="button" class="fc-btn fc-action" data-fc-cmd="LAND">LAND</button>
+                <button type="button" class="fc-btn fc-action" data-fc-cmd="RETURN_TO_HOME">RETURN TO HOME</button>
+                <button type="button" class="fc-btn fc-estop" data-fc-cmd="EMERGENCY_STOP">EMERGENCY STOP</button>
+              </div>
+            </div>
+
+            <!-- Direction Pad -->
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">DIRECTION CONTROL PAD</h2>
+                  <p class="card-sub">Wi-Fi flight command interface (validated by RA6E2)</p>
+                </div>
+                <span class="chip" id="fcCmdStateChip" data-state="neutral">Waiting</span>
+              </div>
+
+              <div class="dpad-container">
+                <div class="dpad-row dpad-row-1">
+                  <button type="button" class="dpad-btn" data-fc-cmd="FORWARD">
+                    <span class="dpad-arrow">&#9650;</span>
+                    <span>FORWARD</span>
+                  </button>
+                </div>
+                <div class="dpad-row dpad-row-3">
+                  <button type="button" class="dpad-btn" data-fc-cmd="LEFT">
+                    <span class="dpad-arrow">&#9664;</span>
+                    <span>LEFT</span>
+                  </button>
+                  <button type="button" class="dpad-btn dpad-hover" data-fc-cmd="HOVER">
+                    <span class="dpad-arrow">&#9673;</span>
+                    <span>HOVER</span>
+                  </button>
+                  <button type="button" class="dpad-btn" data-fc-cmd="RIGHT">
+                    <span class="dpad-arrow">&#9654;</span>
+                    <span>RIGHT</span>
+                  </button>
+                </div>
+                <div class="dpad-row dpad-row-1">
+                  <button type="button" class="dpad-btn" data-fc-cmd="BACKWARD">
+                    <span class="dpad-arrow">&#9660;</span>
+                    <span>BACKWARD</span>
+                  </button>
+                </div>
+                <div class="dpad-divider"></div>
+                <div class="dpad-row dpad-row-1">
+                  <button type="button" class="dpad-btn dpad-alt" data-fc-cmd="ASCEND">
+                    <span class="dpad-arrow">&#8593;</span>
+                    <span>ASCEND</span>
+                  </button>
+                </div>
+                <div class="dpad-row dpad-row-1">
+                  <button type="button" class="dpad-btn dpad-alt" data-fc-cmd="DESCEND">
+                    <span class="dpad-arrow">&#8595;</span>
+                    <span>DESCEND</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Flight Control Parameters & ACK Feedback -->
+            <div class="card flight-params-card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">FLIGHT CONTROL PARAMETERS &amp; ACK STATUS</h2>
+                  <p class="card-sub">Only real sensor/firmware values shown; unsupported metrics show N/A</p>
+                </div>
+              </div>
+
+              <div class="params-grid">
+                <div class="param-box"><span>Flight Mode</span><strong id="fcModeVal">N/A</strong></div>
+                <div class="param-box"><span>Commanded Movement</span><strong id="fcLastCmdVal">NONE</strong></div>
+                <div class="param-box"><span>Target Altitude</span><strong id="fcTargetAltVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Actual Altitude</span><strong id="fcActualAltVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Roll</span><strong id="fcRollVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Pitch</span><strong id="fcPitchVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Yaw</span><strong id="fcYawVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Battery Voltage</span><strong id="fcBatteryVal" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Signal / Link</span><strong id="fcSignalVal">N/A</strong></div>
+                <div class="param-box"><span>Flight Controller</span><strong id="fcStateVal">N/A</strong></div>
+              </div>
+
+              <div class="cmd-feedback-box">
+                <div class="kv-row">
+                  <span>Last Command Lifecycle</span>
+                  <strong id="fcLifecycleText">Waiting for command</strong>
+                </div>
+                <pre class="code-pre mono" id="fcAckRawPre">No flight command sent yet.</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================
+             PAGE 2: DIGITAL TWIN
+             ============================================================ -->
+        <section class="page-view" id="page-twin" aria-label="3D Digital Twin">
+          <div class="twin-page-grid">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">INTERACTIVE F450 QUADCOPTER DIGITAL TWIN</h2>
+                  <p class="card-sub">Drag to rotate &bull; Scroll/pinch to zoom &bull; Click any 3D hardware component to inspect</p>
+                </div>
+                <label class="toggle-inline">
+                  <input type="checkbox" id="twinDemoSpinToggle" />
+                  <span>Preview Rotor Animation (Simulated)</span>
+                </label>
+              </div>
+
+              <div class="sim-warning-strip">
+                <strong>3D Visualization Notice:</strong> Rotor spin preview is simulated visually unless RA6E2 reports armed motors.
+                Orientation uses real MPU6050 Roll/Pitch only when RA6E2 telemetry is active.
+              </div>
+
+              <div class="twin-viewport twin-viewport-full" id="fullTwinHost"></div>
+
+              <div class="twin-toolbar">
+                <div class="btn-group">
+                  <button type="button" class="btn-sm" data-twin-cam="front">Front View</button>
+                  <button type="button" class="btn-sm" data-twin-cam="side">Side View</button>
+                  <button type="button" class="btn-sm" data-twin-cam="top">Top View</button>
+                  <button type="button" class="btn-sm" data-twin-cam="iso">Reset View</button>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn-sm" data-twin-zoom="in">Zoom +</button>
+                  <button type="button" class="btn-sm" data-twin-zoom="out">Zoom &minus;</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">HARDWARE COMPONENT INSPECTOR</h2>
+                  <p class="card-sub">Select in 3D or from list below</p>
+                </div>
+              </div>
+
+              <div class="component-pills" id="componentSelectorList"></div>
+
+              <div class="inspector-box" id="componentInspector">
+                <div class="inspector-head">
+                  <strong id="inspName">F450 Quadcopter Frame</strong>
+                  <span class="chip" id="inspStatus" data-state="neutral">N/A</span>
+                </div>
+                <p class="inspector-desc" id="inspDesc">Select a component on the 3D F450 model to inspect wiring and real telemetry.</p>
+                <div class="kv-list" id="inspMetrics"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================
+             PAGE 3: SOS RESCUE
+             ============================================================ -->
+        <section class="page-view" id="page-sos" aria-label="SOS Rescue">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">SOS RESCUE DISPATCH &amp; PROTOCOL TRACKER</h2>
+                <p class="card-sub">Separate from flight-control commands; uses RA6E2 TCP &amp; NRF24L01 SOS Box protocol</p>
+              </div>
+              <span class="chip" id="sosHeaderChip" data-state="neutral">No Active SOS</span>
+            </div>
+
+            <div class="sos-grid">
+              <button type="button" class="sos-btn sos-emergency" data-sos-code="0" data-sos-type="EMERGENCY">
+                <span class="sos-icon" aria-hidden="true">&#128680;</span>
+                <span class="sos-meta">
+                  <span class="sos-priority">PRIORITY 1 &bull; CODE 0</span>
+                  <strong class="sos-name">EMERGENCY</strong>
+                  <span class="sos-desc">Highest priority patient SOS</span>
+                </span>
+              </button>
+              <button type="button" class="sos-btn sos-medicine" data-sos-code="1" data-sos-type="MEDICINE">
+                <span class="sos-icon" aria-hidden="true">&#128138;</span>
+                <span class="sos-meta">
+                  <span class="sos-priority">PRIORITY 2 &bull; CODE 1</span>
+                  <strong class="sos-name">MEDICINE</strong>
+                  <span class="sos-desc">Medical supply request</span>
+                </span>
+              </button>
+              <button type="button" class="sos-btn sos-amenities" data-sos-code="2" data-sos-type="BASIC AMENITIES">
+                <span class="sos-icon" aria-hidden="true">&#128230;</span>
+                <span class="sos-meta">
+                  <span class="sos-priority">PRIORITY 3 &bull; CODE 2</span>
+                  <strong class="sos-name">BASIC AMENITIES</strong>
+                  <span class="sos-desc">Food, water, blankets &amp; essentials</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="sos-stages-strip" id="sosStagesStrip">
+              <div class="sos-stage" data-stage="Submitted">1. Submitted</div>
+              <div class="sos-stage" data-stage="Sent to controller">2. Sent to controller</div>
+              <div class="sos-stage" data-stage="Acknowledged">3. Acknowledged</div>
+              <div class="sos-stage" data-stage="Rescue in progress">4. Rescue in progress</div>
+              <div class="sos-stage" data-stage="Completed">5. Completed</div>
+              <div class="sos-stage" data-stage="Failed">Failed</div>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row"><span>Active Request ID</span><strong id="sosActiveId" class="mono">NONE</strong></div>
+              <div class="kv-row"><span>Current Status</span><strong id="sosActiveStatus">None</strong></div>
+              <div class="kv-row"><span>Arduino UNO / NRF24L01 Last RX</span><strong id="sosNrfLast">N/A</strong></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">SOS REQUEST HISTORY</h2>
+                <p class="card-sub">All SOS requests with genuine RA6E2 / NRF24L01 acknowledgement status</p>
+              </div>
+              <button type="button" class="btn-sm" id="btnClearSosHistory">Clear</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Request ID</th>
+                    <th>Type</th>
+                    <th>Source</th>
+                    <th>Timestamp</th>
+                    <th>Status</th>
+                    <th>RA6E2 Ack</th>
+                  </tr>
+                </thead>
+                <tbody id="sosHistoryBody">
+                  <tr class="empty-row"><td colspan="6">No SOS requests recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================
+             PAGE 4: SYSTEM STATUS
+             ============================================================ -->
+        <section class="page-view" id="page-system" aria-label="System Status">
+          <div class="system-grid">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">SUBSYSTEM CONNECTION STATUS</h2>
+                  <p class="card-sub">Unavailable metrics report N/A (never fabricated)</p>
+                </div>
+              </div>
+              <div class="kv-list">
+                <div class="kv-row"><span>Renesas RA6E2 Controller</span><strong id="sysRa6e2" class="chip" data-state="neutral">N/A</strong></div>
+                <div class="kv-row"><span>DA16600 Wi-Fi / UART (SCI9 P109/P110)</span><strong id="sysDa16600" class="chip" data-state="neutral">N/A</strong></div>
+                <div class="kv-row"><span>NRF24L01 (Ch 100, 250 kbps, NODE1)</span><strong id="sysNrf24" class="chip" data-state="neutral">N/A</strong></div>
+                <div class="kv-row"><span>MPU6050 IMU (IICB0 P100/P101, 0x68)</span><strong id="sysMpu" class="chip" data-state="neutral">N/A</strong></div>
+                <div class="kv-row"><span>Wi-Fi IP / TCP Port 5000</span><strong id="sysWifiTcp" class="mono">N/A</strong></div>
+                <div class="kv-row"><span>3S LiPo Battery Voltage</span><strong id="sysBattery" class="mono">N/A</strong></div>
+                <div class="kv-row"><span>ESC / Motor State</span><strong id="sysEscMotors">N/A</strong></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">MPU6050 RAW &amp; ATTITUDE TELEMETRY</h2>
+                  <p class="card-sub">Actual sensor measurements only</p>
+                </div>
+              </div>
+              <div class="params-grid">
+                <div class="param-box"><span>Accel X</span><strong id="sysAx" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Accel Y</span><strong id="sysAy" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Accel Z</span><strong id="sysAz" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Gyro X</span><strong id="sysGx" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Gyro Y</span><strong id="sysGy" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Gyro Z</span><strong id="sysGz" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Roll</span><strong id="sysRoll" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Pitch</span><strong id="sysPitch" class="mono">N/A</strong></div>
+                <div class="param-box"><span>Yaw</span><strong id="sysYaw" class="mono">N/A</strong></div>
+              </div>
+            </div>
+
+            <div class="card system-logs-card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">DIAGNOSTICS &amp; PROTOCOL LOGS</h2>
+                  <p class="card-sub">Live TCP / WebSocket / RA6E2 events</p>
+                </div>
+                <button type="button" class="btn-sm" id="btnClearDiagLogs">Clear Logs</button>
+              </div>
+              <pre class="code-pre mono log-stream" id="sysLogStream">System initialized. Waiting for backend telemetry...</pre>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
 
-    <main class="dashboard-grid">
-      <!-- ================================================================
-           SECTION B: SOS CONTROL PANEL
-           ================================================================ -->
-      <section class="card card-sos" aria-labelledby="sosHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="sosHeading" class="card-title">SOS DISPATCH CONTROL</h2>
-            <p class="card-subtitle">Transmits Wi-Fi SOS request to DA16600MOD &rarr; SCI9 UART &rarr; Renesas RA6E2</p>
-          </div>
-          <span class="safety-tag" title="Motors remain disarmed upon SOS reception">
-            MOTORS DISARMED SAFE MODE
-          </span>
-        </div>
-
-        <div class="sos-buttons-grid" role="group" aria-label="Patient SOS Request Buttons">
-          <button
-            type="button"
-            class="sos-btn sos-btn-emergency"
-            data-code="0"
-            data-type="EMERGENCY"
-          >
-            <span class="sos-btn-code">CODE 0</span>
-            <span class="sos-btn-title">EMERGENCY</span>
-            <span class="sos-btn-desc">Critical medical / life-safety distress</span>
-          </button>
-
-          <button
-            type="button"
-            class="sos-btn sos-btn-medicine"
-            data-code="1"
-            data-type="MEDICINE"
-          >
-            <span class="sos-btn-code">CODE 1</span>
-            <span class="sos-btn-title">MEDICINE</span>
-            <span class="sos-btn-desc">Urgent medical kit &amp; first-aid supply</span>
-          </button>
-
-          <button
-            type="button"
-            class="sos-btn sos-btn-basic"
-            data-code="2"
-            data-type="BASIC NEEDS"
-          >
-            <span class="sos-btn-code">CODE 2</span>
-            <span class="sos-btn-title">BASIC NEEDS</span>
-            <span class="sos-btn-desc">Water, food rations &amp; essentials</span>
-          </button>
-        </div>
-
-        <!-- 5-Stage End-to-End Verification Pipeline -->
-        <div class="pipeline-box" aria-live="polite">
-          <div class="pipeline-header">
-            <span class="pipeline-title">END-TO-END TRANSMISSION &amp; RA6E2 ACK VERIFICATION</span>
-            <span class="pipeline-req-id mono" id="activeRequestId">REQ: NONE</span>
-          </div>
-
-          <ol class="pipeline-steps" id="pipelineSteps">
-            <li class="step-item" data-step="1" data-state="idle">
-              <span class="step-num">1</span>
-              <div class="step-info">
-                <span class="step-label">Button Clicked</span>
-                <span class="step-detail" id="stepDetail1">Waiting for operator</span>
-              </div>
-            </li>
-            <li class="step-item" data-step="2" data-state="idle">
-              <span class="step-num">2</span>
-              <div class="step-info">
-                <span class="step-label">HTTP Request Sent</span>
-                <span class="step-detail" id="stepDetail2">Idle</span>
-              </div>
-            </li>
-            <li class="step-item" data-step="3" data-state="idle">
-              <span class="step-num">3</span>
-              <div class="step-info">
-                <span class="step-label">DA16600MOD Received</span>
-                <span class="step-detail" id="stepDetail3">Unverified</span>
-              </div>
-            </li>
-            <li class="step-item" data-step="4" data-state="idle">
-              <span class="step-num">4</span>
-              <div class="step-info">
-                <span class="step-label">RA6E2 Received</span>
-                <span class="step-detail" id="stepDetail4">Unverified</span>
-              </div>
-            </li>
-            <li class="step-item" data-step="5" data-state="idle">
-              <span class="step-num">5</span>
-              <div class="step-info">
-                <span class="step-label">RA6E2 App ACK</span>
-                <span class="step-detail" id="stepDetail5">Awaiting confirmation</span>
-              </div>
-            </li>
-          </ol>
-
-          <div class="latest-status-bar">
-            <div class="status-kv">
-              <span class="kv-label">LATEST REQUEST STATUS</span>
-              <strong class="kv-value" id="latestRequestStatus">No SOS sent in this session</strong>
-            </div>
-            <div class="status-kv">
-              <span class="kv-label">LAST REQUEST TIMESTAMP</span>
-              <strong class="kv-value mono" id="lastRequestTimestamp">--</strong>
-            </div>
-          </div>
-
-          <details class="raw-response-details">
-            <summary>Actual Backend Response Payload</summary>
-            <pre class="raw-response-pre mono" id="rawResponsePre">No backend response received yet.</pre>
-          </details>
-        </div>
-      </section>
-
-      <!-- ================================================================
-           SECTION C: HARDWARE CONNECTION STATUS
-           ================================================================ -->
-      <section class="card card-hardware" aria-labelledby="hwHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="hwHeading" class="card-title">HARDWARE CONNECTION STATUS</h2>
-            <p class="card-subtitle">Live state reported by RA6E2; shows Unknown when unavailable</p>
-          </div>
-          <button type="button" class="btn-refresh" id="refreshTelemetryBtn" title="Poll backend /api/status">
-            Refresh
-          </button>
-        </div>
-
-        <ul class="hw-list">
-          <li class="hw-item">
-            <div class="hw-meta">
-              <span class="hw-name">DA16600MOD Wi-Fi Connection</span>
-              <span class="hw-detail">WLAN Association &amp; IP Link</span>
-            </div>
-            <span class="status-chip" id="hwWifiChip" data-state="unknown">Unknown</span>
-          </li>
-          <li class="hw-item">
-            <div class="hw-meta">
-              <span class="hw-name">DA16600MOD UART Communication</span>
-              <span class="hw-detail mono">SCI9: TX=P109 &bull; RX=P110 &bull; RST=P005</span>
-            </div>
-            <span class="status-chip" id="hwUartChip" data-state="unknown">Unknown</span>
-          </li>
-          <li class="hw-item">
-            <div class="hw-meta">
-              <span class="hw-name">Renesas RA6E2 Connection</span>
-              <span class="hw-detail">FPB-RA6E2 v2 Application Heartbeat</span>
-            </div>
-            <span class="status-chip" id="hwRa6e2Chip" data-state="unknown">Unknown</span>
-          </li>
-          <li class="hw-item">
-            <div class="hw-meta">
-              <span class="hw-name">nRF24L01+ Initialization</span>
-              <span class="hw-detail mono">Ch 100 &bull; 250 kbps &bull; Pipe 1 "NODE1"</span>
-            </div>
-            <span class="status-chip" id="hwNrfInitChip" data-state="unknown">Unknown</span>
-          </li>
-          <li class="hw-item">
-            <div class="hw-meta">
-              <span class="hw-name">nRF24L01+ Packet Reception</span>
-              <span class="hw-detail" id="hwNrfRxDetail">Arduino SOS Box RF Link (Unchanged)</span>
-            </div>
-            <span class="status-chip" id="hwNrfRxChip" data-state="unknown">Unknown</span>
-          </li>
-        </ul>
-      </section>
-
-      <!-- ================================================================
-           SECTION E: MPU6050 SENSOR PANEL
-           ================================================================ -->
-      <section class="card card-mpu" aria-labelledby="mpuHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="mpuHeading" class="card-title">MPU6050 IMU TELEMETRY</h2>
-            <p class="card-subtitle mono">IICB0 (SCL=P100, SDA=P101, 0x68)</p>
-          </div>
-          <span class="status-chip" id="mpuConnChip" data-state="unknown">Unknown</span>
-        </div>
-
-        <div class="sensor-groups">
-          <div class="sensor-group">
-            <h3 class="group-label">ACCELEROMETER (g)</h3>
-            <div class="metric-row">
-              <div class="metric-box">
-                <span class="metric-axis">AX</span>
-                <span class="metric-val mono" id="mpuAx">--</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">AY</span>
-                <span class="metric-val mono" id="mpuAy">--</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">AZ</span>
-                <span class="metric-val mono" id="mpuAz">--</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="sensor-group">
-            <h3 class="group-label">GYROSCOPE (&deg;/s)</h3>
-            <div class="metric-row">
-              <div class="metric-box">
-                <span class="metric-axis">GX</span>
-                <span class="metric-val mono" id="mpuGx">--</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">GY</span>
-                <span class="metric-val mono" id="mpuGy">--</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">GZ</span>
-                <span class="metric-val mono" id="mpuGz">--</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="sensor-group">
-            <h3 class="group-label">ATTITUDE ESTIMATION</h3>
-            <div class="metric-row">
-              <div class="metric-box">
-                <span class="metric-axis">ROLL</span>
-                <span class="metric-val mono" id="mpuRoll">Unavailable</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">PITCH</span>
-                <span class="metric-val mono" id="mpuPitch">Unavailable</span>
-              </div>
-              <div class="metric-box">
-                <span class="metric-axis">YAW</span>
-                <span class="metric-val mono" id="mpuYaw">Not Implemented</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ================================================================
-           SECTION F: UAV STATUS PANEL
-           ================================================================ -->
-      <section class="card card-uav" aria-labelledby="uavHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="uavHeading" class="card-title">UAV PROPULSION &amp; SYSTEM STATUS</h2>
-            <p class="card-subtitle">4&times; A2212/8T 1800KV &bull; 4&times; 30A SimonK ESC</p>
-          </div>
-          <span class="status-chip" id="uavArmedChip" data-state="unknown">Unknown</span>
-        </div>
-
-        <div class="motors-grid">
-          <div class="motor-card">
-            <span class="motor-label">MOTOR 1 (FR CCW)</span>
-            <span class="motor-pin mono">P409 / D5</span>
-            <strong class="motor-status" id="motor1Status">Unknown</strong>
-          </div>
-          <div class="motor-card">
-            <span class="motor-label">MOTOR 2 (RR CW)</span>
-            <span class="motor-pin mono">P408 / D3</span>
-            <strong class="motor-status" id="motor2Status">Unknown</strong>
-          </div>
-          <div class="motor-card">
-            <span class="motor-label">MOTOR 3 (RL CCW)</span>
-            <span class="motor-pin mono">P113 / D6</span>
-            <strong class="motor-status" id="motor3Status">Unknown</strong>
-          </div>
-          <div class="motor-card">
-            <span class="motor-label">MOTOR 4 (FL CW)</span>
-            <span class="motor-pin mono">P301 / D10</span>
-            <strong class="motor-status" id="motor4Status">Unknown</strong>
-          </div>
-        </div>
-
-        <div class="uav-specs-list">
-          <div class="uav-spec-row">
-            <span class="spec-label">ESC Driver Status</span>
-            <strong class="spec-val" id="escStatus">Unknown</strong>
-          </div>
-          <div class="uav-spec-row">
-            <span class="spec-label">Arming Safety State</span>
-            <strong class="spec-val" id="armedStatus">Unknown</strong>
-          </div>
-          <div class="uav-spec-row">
-            <span class="spec-label">Battery Voltage</span>
-            <strong class="spec-val mono" id="batteryVoltage">Not Implemented (No Sensor)</strong>
-          </div>
-          <div class="uav-spec-row">
-            <span class="spec-label">DA16600MOD Wi-Fi</span>
-            <strong class="spec-val" id="uavWifiStatus">Unknown</strong>
-          </div>
-        </div>
-      </section>
-
-      <!-- ================================================================
-           SECTION D: SOS EVENT HISTORY
-           ================================================================ -->
-      <section class="card card-history" aria-labelledby="historyHeading">
-        <div class="card-header">
-          <div>
-            <h2 id="historyHeading" class="card-title">SOS EVENT HISTORY</h2>
-            <p class="card-subtitle">Auditable log of transmitted SOS requests and genuine RA6E2 acknowledgements</p>
-          </div>
-          <button type="button" class="btn-secondary-sm" id="clearHistoryBtn">Clear Log</button>
-        </div>
-
-        <div class="table-wrap">
-          <table class="history-table">
-            <thead>
-              <tr>
-                <th>Request ID</th>
-                <th>Message Type</th>
-                <th>Timestamp</th>
-                <th>Transmission Status</th>
-                <th>RA6E2 Acknowledgement</th>
-              </tr>
-            </thead>
-            <tbody id="historyTableBody">
-              <tr class="empty-row">
-                <td colspan="5">No SOS requests recorded yet.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </main>
-
-    <footer class="app-footer">
-      <span>UAV Patient SOS &amp; Rescue Communication Dashboard &bull; Static Frontend (GitHub Pages Ready)</span>
-      <span id="lastPollFooter" class="mono">Last telemetry poll: Never</span>
-    </footer>
+    <!-- ================================================================
+         FIXED BOTTOM NAVIGATION (MOBILE)
+         ================================================================ -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+      <button type="button" class="mob-nav-item is-active" data-page="flight">
+        <span>&#9992;</span>
+        <small>Flight</small>
+      </button>
+      <button type="button" class="mob-nav-item" data-page="twin">
+        <span>&#9670;</span>
+        <small>Twin</small>
+      </button>
+      <button type="button" class="mob-nav-item" data-page="sos">
+        <span>&#9888;</span>
+        <small>SOS</small>
+      </button>
+      <button type="button" class="mob-nav-item" data-page="system">
+        <span>&#9881;</span>
+        <small>Status</small>
+      </button>
+    </nav>
   </div>
 
   <!-- ================================================================
-       ENDPOINT CONFIGURATION MODAL
+       AUTH & DEVICE IDENTIFICATION MODAL
        ================================================================ -->
-  <div class="modal-backdrop" id="configModal" role="dialog" aria-modal="true" aria-labelledby="configModalTitle" hidden>
-    <div class="modal-card">
+  <div class="modal-backdrop" id="sessionModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sessionModalTitle">
       <div class="modal-header">
-        <h2 id="configModalTitle">Backend Endpoint Configuration</h2>
-        <button type="button" class="modal-close" id="closeConfigBtn" aria-label="Close settings">&times;</button>
+        <h2 id="sessionModalTitle">Device Authentication &amp; Endpoint</h2>
+        <button type="button" class="modal-close" id="closeSessionModalBtn" aria-label="Close">&times;</button>
       </div>
-
-      <form id="configForm" class="modal-body">
-        <p class="modal-help">
-          GitHub Pages hosts static files only and cannot connect directly to your DA16600MOD hardware.
-          Enter the URL of your HTTP/HTTPS backend bridge that communicates with the DA16600MOD &rarr; SCI9 &rarr; RA6E2.
-          Settings are stored locally in your browser only.
+      <form id="sessionForm" class="modal-body">
+        <p class="muted-text">
+          Identify this device (Laptop or Mobile) and provide the backend URL/token.
+          Settings are stored in browser localStorage only.
         </p>
 
         <label class="field">
-          <span class="field-label">Backend Base URL</span>
-          <input
-            type="url"
-            id="cfgApiBaseUrl"
-            placeholder="https://your-uav-gateway.example.com or http://192.168.1.50:8080"
-            autocomplete="off"
-          />
-          <span class="field-hint">Leave blank to stay in NOT CONNECTED state. Endpoints used: <code>POST /api/sos</code> and <code>GET /api/status</code>.</span>
+          <span>Device Type</span>
+          <select id="cfgDeviceType">
+            <option value="LAPTOP">LAPTOP</option>
+            <option value="MOBILE">MOBILE</option>
+          </select>
         </label>
 
         <label class="field">
-          <span class="field-label">Optional API Bearer Token (Stored in Browser Only)</span>
-          <input
-            type="password"
-            id="cfgApiToken"
-            placeholder="Leave empty if unauthenticated local bridge"
-            autocomplete="off"
-          />
-          <span class="field-hint">Sent as <code>Authorization: Bearer &lt;token&gt;</code>. Never stored in repository source files.</span>
+          <span>Device Name / Callsign</span>
+          <input type="text" id="cfgDeviceName" maxlength="32" placeholder="e.g. Operator-Laptop" />
         </label>
 
-        <div class="field-row">
-          <label class="field">
-            <span class="field-label">SOS Timeout (ms)</span>
-            <input type="number" id="cfgTimeoutMs" min="1500" max="30000" step="500" value="8000" />
-          </label>
-          <label class="field">
-            <span class="field-label">Status Poll Interval (ms)</span>
-            <input type="number" id="cfgPollMs" min="1000" max="60000" step="500" value="3000" />
-          </label>
-        </div>
+        <label class="field">
+          <span>Backend Base URL (Leave blank for same-origin on :8080)</span>
+          <input type="url" id="cfgBaseUrl" placeholder="https://your-tunnel.example.com or http://127.0.0.1:8080" />
+        </label>
+
+        <label class="field">
+          <span>Operator API Bearer Token (Optional)</span>
+          <input type="password" id="cfgApiToken" placeholder="Enter UAV_API_TOKEN if configured on backend" />
+        </label>
 
         <div class="modal-actions">
-          <button type="button" class="btn-secondary-sm" id="disconnectConfigBtn">Disconnect / Clear</button>
-          <div class="modal-actions-right">
-            <button type="button" class="btn-secondary-sm" id="cancelConfigBtn">Cancel</button>
-            <button type="submit" class="btn-primary-sm">Save &amp; Connect</button>
-          </div>
+          <button type="button" class="btn-sm" id="cancelSessionBtn">Cancel</button>
+          <button type="submit" class="btn-primary-sm">Save Settings</button>
         </div>
       </form>
     </div>
   </div>
 
+  <script src="js/vendor/three.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/api-client.js"></script>
+  <script src="js/digital-twin.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -1,157 +1,231 @@
 /**
- * Hardware Communication Abstraction Layer.
- * Decouples dashboard UI from backend transport / endpoint URL.
- * Never fabricates success or hardware acknowledgements.
+ * Unified HTTP + WebSocket Client for Laptop, Mobile, and GitHub Pages GCS.
  */
 (function (global) {
   "use strict";
 
-  class HardwareApiClient {
-    constructor(getConfigFn) {
-      this._getConfig = getConfigFn;
+  class GcsApiClient {
+    constructor(getSessionFn) {
+      this._getSession = getSessionFn;
+      this._ws = null;
+      this._wsTimer = null;
+      this._onWsMessage = null;
+      this._onWsState = null;
     }
 
-    isConfigured() {
-      const cfg = this._getConfig();
-      return Boolean(cfg && cfg.apiBaseUrl);
-    }
-
-    detectMixedContentRisk(baseUrl) {
-      if (!baseUrl || !global.location) {
+    isStaticHostUnconfigured() {
+      const s = this._getSession();
+      if (s && s.apiBaseUrl) {
         return false;
       }
-      const isHttpsPage = global.location.protocol === "https:";
-      const isHttpTarget = /^http:\/\//i.test(baseUrl);
-      const isLoopback = /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(baseUrl);
-      return isHttpsPage && isHttpTarget && !isLoopback;
+      if (global.location && /github\.io$/i.test(global.location.hostname || "")) {
+        return true;
+      }
+      return false;
     }
 
-    _buildHeaders(hasBody) {
-      const cfg = this._getConfig();
-      const headers = {
-        Accept: "application/json"
+    _baseHttp() {
+      const s = this._getSession();
+      if (s && s.apiBaseUrl) {
+        return s.apiBaseUrl;
+      }
+      if (global.location && /^https?:/i.test(global.location.protocol)) {
+        return global.location.origin;
+      }
+      return "http://127.0.0.1:8080";
+    }
+
+    _baseWs() {
+      const httpBase = this._baseHttp();
+      const wsProto = httpBase.startsWith("https://") ? "wss://" : "ws://";
+      const hostPart = httpBase.replace(/^https?:\/\//i, "");
+      const s = this._getSession();
+      const params = new URLSearchParams({
+        device_id: s.deviceId,
+        device_type: s.deviceType,
+        device_name: s.deviceName
+      });
+      if (s.apiToken) {
+        params.set("token", s.apiToken);
+      }
+      return wsProto + hostPart + "/ws?" + params.toString();
+    }
+
+    _headers(hasBody) {
+      const s = this._getSession();
+      const h = {
+        Accept: "application/json",
+        "X-Device-Id": s.deviceId,
+        "X-Device-Type": s.deviceType,
+        "X-Device-Name": s.deviceName
       };
       if (hasBody) {
-        headers["Content-Type"] = "application/json";
+        h["Content-Type"] = "application/json";
       }
-      if (cfg && cfg.apiToken) {
-        headers["Authorization"] = "Bearer " + cfg.apiToken;
+      if (s.apiToken) {
+        h["Authorization"] = "Bearer " + s.apiToken;
       }
-      return headers;
+      return h;
     }
 
-    async _fetchJson(path, options, timeoutMs) {
-      const cfg = this._getConfig();
-      if (!cfg || !cfg.apiBaseUrl) {
-        const err = new Error("Backend endpoint is NOT CONNECTED / unconfigured.");
-        err.code = "NOT_CONFIGURED";
-        throw err;
+    async _request(method, path, body, timeoutMs) {
+      if (this.isStaticHostUnconfigured()) {
+        const e = new Error("Backend URL not configured for GitHub Pages. Click Auth & Device to configure.");
+        e.code = "NOT_CONFIGURED";
+        throw e;
       }
 
-      if (this.detectMixedContentRisk(cfg.apiBaseUrl)) {
-        const err = new Error(
-          "Blocked mixed content: HTTPS GitHub Pages cannot call an insecure http:// endpoint. Use HTTPS (tunnel/reverse proxy) for the backend."
-        );
-        err.code = "MIXED_CONTENT";
-        throw err;
+      const base = this._baseHttp();
+      if (
+        global.location &&
+        global.location.protocol === "https:" &&
+        /^http:\/\//i.test(base) &&
+        !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(base)
+      ) {
+        const e = new Error("Mixed content blocked: HTTPS page cannot call an insecure http:// backend URL. Use an HTTPS tunnel.");
+        e.code = "MIXED_CONTENT";
+        throw e;
       }
 
-      const url = cfg.apiBaseUrl + path;
+      const url = base + path;
       const controller = new AbortController();
-      const timerId = global.setTimeout(() => controller.abort(), timeoutMs);
-
+      const timer = global.setTimeout(() => controller.abort(), timeoutMs || 8000);
       try {
-        const response = await global.fetch(url, Object.assign({}, options, { signal: controller.signal }));
-        const rawText = await response.text();
-        let data = null;
-
-        if (rawText) {
+        const res = await global.fetch(url, {
+          method: method,
+          headers: this._headers(body !== undefined),
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: controller.signal
+        });
+        const text = await res.text();
+        let data = {};
+        if (text) {
           try {
-            data = JSON.parse(rawText);
-          } catch (_parseErr) {
-            data = { raw: rawText };
+            data = JSON.parse(text);
+          } catch (_e) {
+            data = { raw: text };
           }
         }
-
-        return {
-          ok: response.ok,
-          httpStatus: response.status,
-          data: data,
-          rawText: rawText
-        };
+        return { ok: res.ok, status: res.status, data: data, rawText: text };
       } catch (err) {
         if (err && err.name === "AbortError") {
-          const timeoutErr = new Error("Request timed out after " + timeoutMs + " ms waiting for RA6E2 acknowledgement.");
-          timeoutErr.code = "TIMEOUT";
-          throw timeoutErr;
+          const e = new Error("Request timed out");
+          e.code = "TIMEOUT";
+          throw e;
         }
-        const netErr = new Error("Network/CORS error communicating with backend: " + (err && err.message ? err.message : "Unknown error"));
-        netErr.code = "NETWORK_ERROR";
-        throw netErr;
+        const e = new Error(err && err.message ? err.message : "Network error");
+        e.code = "NETWORK";
+        throw e;
       } finally {
-        global.clearTimeout(timerId);
+        global.clearTimeout(timer);
       }
     }
 
-    /**
-     * Transmits an SOS request and requires explicit RA6E2 acknowledgement validation.
-     * Expected payload:
-     *   { request_id, message_code, message_type, source }
-     * Expected genuine ACK response:
-     *   { request_id, status: "received", device: "RA6E2", message_type }
-     */
-    async sendSos(payload) {
-      const cfg = this._getConfig();
-      const res = await this._fetchJson(
-        "/api/sos",
-        {
-          method: "POST",
-          headers: this._buildHeaders(true),
-          body: JSON.stringify(payload)
-        },
-        cfg.sosTimeoutMs
-      );
-
-      const body = res.data && typeof res.data === "object" ? res.data : {};
-      const da16600Received = Boolean(
-        body.da16600_received === true ||
-        (res.ok && body.device === "RA6E2" && body.status === "received")
-      );
-      const ra6e2Received = Boolean(
-        body.ra6e2_received === true ||
-        (res.ok && body.device === "RA6E2" && body.status === "received")
-      );
-      const genuineAck = Boolean(
-        res.ok &&
-        body.status === "received" &&
-        body.device === "RA6E2" &&
-        body.request_id === payload.request_id
-      );
-
-      return {
-        httpOk: res.ok,
-        httpStatus: res.httpStatus,
-        da16600Received: da16600Received,
-        ra6e2Received: ra6e2Received,
-        genuineAck: genuineAck,
-        body: body,
-        rawText: res.rawText
-      };
+    connectWebSocket(onMessage, onState) {
+      this._onWsMessage = onMessage;
+      this._onWsState = onState;
+      this._openWs();
     }
 
-    async fetchStatus() {
-      const cfg = this._getConfig();
-      const pollTimeout = Math.min(cfg.sosTimeoutMs || 5000, 5000);
-      return this._fetchJson(
-        "/api/status",
-        {
-          method: "GET",
-          headers: this._buildHeaders(false)
-        },
-        pollTimeout
-      );
+    reconnectWebSocket() {
+      if (this._ws) {
+        try { this._ws.close(); } catch (_e) {}
+      }
+      this._openWs();
+    }
+
+    _openWs() {
+      if (this._wsTimer) {
+        global.clearTimeout(this._wsTimer);
+        this._wsTimer = null;
+      }
+      if (this.isStaticHostUnconfigured()) {
+        if (this._onWsState) this._onWsState("not_configured");
+        return;
+      }
+      if (typeof global.WebSocket === "undefined") {
+        if (this._onWsState) this._onWsState("unavailable");
+        return;
+      }
+
+      if (this._onWsState) this._onWsState("connecting");
+      let ws;
+      try {
+        ws = new global.WebSocket(this._baseWs());
+      } catch (_err) {
+        if (this._onWsState) this._onWsState("closed");
+        this._scheduleWsReconnect();
+        return;
+      }
+      this._ws = ws;
+
+      ws.addEventListener("open", () => {
+        if (this._onWsState) this._onWsState("open");
+      });
+
+      ws.addEventListener("message", (evt) => {
+        if (!evt || !evt.data) return;
+        try {
+          const msg = JSON.parse(evt.data);
+          if (this._onWsMessage) this._onWsMessage(msg);
+        } catch (_e) {}
+      });
+
+      ws.addEventListener("close", () => {
+        if (this._onWsState) this._onWsState("closed");
+        this._scheduleWsReconnect();
+      });
+
+      ws.addEventListener("error", () => {
+        try { ws.close(); } catch (_e) {}
+      });
+    }
+
+    _scheduleWsReconnect() {
+      if (this._wsTimer || this.isStaticHostUnconfigured()) return;
+      this._wsTimer = global.setTimeout(() => {
+        this._wsTimer = null;
+        this._openWs();
+      }, 3000);
+    }
+
+    fetchStatus() {
+      return this._request("GET", "/api/status", undefined, 4500);
+    }
+
+    sendSos(payload) {
+      return this._request("POST", "/api/sos", payload, 8000);
+    }
+
+    sendFlightCommand(payload) {
+      return this._request("POST", "/api/flight/command", payload, 6500);
+    }
+
+    requestControl() {
+      const s = this._getSession();
+      return this._request("POST", "/api/control/request", {
+        device_id: s.deviceId,
+        device_type: s.deviceType,
+        device_name: s.deviceName
+      }, 4500);
+    }
+
+    releaseControl() {
+      const s = this._getSession();
+      return this._request("POST", "/api/control/release", {
+        device_id: s.deviceId
+      }, 4500);
+    }
+
+    handoverControl() {
+      const s = this._getSession();
+      return this._request("POST", "/api/control/handover", {
+        device_id: s.deviceId,
+        device_type: s.deviceType,
+        device_name: s.deviceName
+      }, 4500);
     }
   }
 
-  global.HardwareApiClient = HardwareApiClient;
+  global.GcsApiClient = GcsApiClient;
 })(window);

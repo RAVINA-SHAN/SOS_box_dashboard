@@ -1,24 +1,15 @@
-# Companion Backend Bridge (`server.py`)
+# Flask + WebSocket + TCP 5000 Backend (`server.py`)
 
-This Python bridge connects the browser dashboard (`POST /api/sos`, `GET /api/status`) to your **DA16600MOD ↔ SCI9 ↔ Renesas RA6E2** hardware link over TCP port `5000`.
+Serves the unified **UAV SOS Rescue Digital Twin & Wi-Fi GCS** frontend, WebSocket `/ws`, REST APIs (`/api/status`, `/api/sos`, `/api/flight/command`, `/api/control/*`) on port `8080`, and the hardware TCP listener on port `5000`.
 
-## Security & Integrity Behavior
-
-- **No simulated hardware responses:** If the DA16600MOD / RA6E2 is not connected over TCP, `POST /api/sos` returns `503 Service Unavailable`.
-- **Genuine ACK enforcement:** `POST /api/sos` blocks until the RA6E2 returns a matching JSON acknowledgement (`{"request_id": "...", "status": "received", "device": "RA6E2", ...}`). If none arrives before `--ack-timeout`, it returns `504 Gateway Timeout`.
-- **Auth guard:** Binding to `0.0.0.0` requires setting `UAV_API_TOKEN` unless `--allow-unauthenticated` is explicitly passed on an isolated LAN.
-
-## Running Locally
+## Running for Laptop & Mobile Access
 
 ```powershell
-# PowerShell (authenticated)
-$env:UAV_API_TOKEN = "choose-a-strong-secret-token"
-$env:UAV_CORS_ORIGIN = "https://<your-github-username>.github.io"
+# Optional authentication token (recommended on shared Wi-Fi)
+$env:UAV_API_TOKEN = "your-operator-token"
 python D:\SOS_box_dashboard\backend\server.py --http-host 0.0.0.0 --http-port 8080 --hw-port 5000
 ```
 
-For local-only testing on `127.0.0.1`:
-
-```powershell
-python D:\SOS_box_dashboard\backend\server.py
-```
+- **Laptop:** Open `http://127.0.0.1:8080`
+- **Mobile (same Wi-Fi):** Open `http://<LAPTOP_LAN_IP>:8080`
+- **Windows Firewall:** Allow inbound TCP `8080` (dashboard) and TCP `5000` (DA16600/RA6E2).
