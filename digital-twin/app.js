@@ -84,18 +84,18 @@ function makeTwin(){
   const positions=[[-1.35,0,-1.15],[1.35,0,-1.15],[-1.35,0,1.15],[1.35,0,1.15]];
   positions.forEach((p,i)=>{
     arm([0,.02,0],[p[0],.02,p[2]]);
-    cylinder(drone,p[0],.16,p[2],.19,.19,.22,dark);
-    cylinder(drone,p[0],.30,p[2],.115,.115,.09,silver);
+    const motor=cylinder(drone,p[0],.16,p[2],.19,.19,.22,dark); motor.userData.component='Brushless motor '+(i+1);
+    const bell=cylinder(drone,p[0],.30,p[2],.115,.115,.09,silver); bell.userData.component='Motor '+(i+1)+' bell / ESC position';
     const prop=new THREE.Group();prop.position.set(p[0],.37,p[2]);drone.add(prop);
-    const blade=box(prop,0,0,0,.95,.025,.075,i%2?orange:blue);blade.rotation.y=.12;
-    const blade2=box(prop,0,0,0,.95,.025,.075,i%2?orange:blue);blade2.rotation.y=Math.PI/2+.12;
+    const blade=box(prop,0,0,0,.95,.025,.075,i%2?orange:blue);blade.rotation.y=.12;blade.userData.component='Propeller '+(i+1);
+    const blade2=box(prop,0,0,0,.95,.025,.075,i%2?orange:blue);blade2.rotation.y=Math.PI/2+.12;blade2.userData.component='Propeller '+(i+1);
     prop.userData.component='Motor '+(i+1)+' / Propeller';
   });
-  box(drone,0,.22,.02,.46,.16,.36,pcb); // RA6E2/flight-control representation
-  box(drone,-.02,.36,.02,.25,.07,.20,orange); // DA16600 representation
-  box(drone,.12,.34,.12,.16,.045,.12,blue); // radio module
-  box(drone,0,-.14,.03,.54,.18,.40,dark); // battery beneath plate
-  const antenna=cylinder(drone,.27,.58,-.18,.018,.018,.38,silver,12);antenna.rotation.z=.25;
+  const flightBoard=box(drone,0,.22,.02,.46,.16,.36,pcb); flightBoard.userData.component='Renesas RA6E2 controller board';
+  const wifiModule=box(drone,-.02,.36,.02,.25,.07,.20,orange); wifiModule.userData.component='DA16600 Wi-Fi module';
+  const rfModule=box(drone,.12,.34,.12,.16,.045,.12,blue); rfModule.userData.component='nRF24L01 RF transceiver';
+  const battery=box(drone,0,-.14,.03,.54,.18,.40,dark); battery.userData.component='3S LiPo battery';
+  const antenna=cylinder(drone,.27,.58,-.18,.018,.018,.38,silver,12); antenna.rotation.z=.25; antenna.userData.component='Communication antenna';
   drone.traverse(o=>{if(o.isMesh){o.userData.component=o.userData.component||'F450 frame / UAV hardware';}});
   const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
   renderer.domElement.addEventListener('click',ev=>{
