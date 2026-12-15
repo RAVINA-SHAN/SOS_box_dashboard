@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f8fc">
+<title>UAV Rescue | Digital Twin & Ground Control</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="../index.html">← SOS Dashboard</a><div><b>UAV RESCUE</b><small>Digital Twin & Wi-Fi Ground Control</small></div><span id="link" class="pill bad">Backend not connected</span></header>
+<main>
+<section class="intro"><div><p class="eyebrow">GROUND CONTROL STATION</p><h1>Rescue mission overview</h1><p>Monitor the UAV, submit rescue requests and access the flight-control prototype.</p></div><button id="setup" class="secondary">Connection settings</button></section>
+<section class="stats">
+<article><span>Controller</span><b id="controller">Unknown</b></article><article><span>Wi-Fi / TCP</span><b id="wifi">Unknown</b></article><article><span>Battery</span><b id="battery">N/A</b></article><article><span>Flight state</span><b id="flight">Disarmed / unknown</b></article>
+</section>
+<section class="grid">
+<article class="panel twin"><div class="panelhead"><div><h2>UAV Digital Twin</h2><p>Interactive conceptual F450 model</p></div><span class="tag">3D VIEW</span></div><div id="viewer" aria-label="Interactive 3D quadcopter model"></div><div class="twinfoot"><span>Drag to rotate · Scroll to zoom</span><span id="twinState">Visualization only</span></div></article>
+<article class="panel requests"><div class="panelhead"><div><h2>SOS request</h2><p>Send a request through the configured backend</p></div></div><button class="request emergency" data-code="0"><strong>01 · EMERGENCY</strong><span>Critical rescue assistance</span></button><button class="request medicine" data-code="1"><strong>02 · MEDICINE</strong><span>Medicine and first-aid supplies</span></button><button class="request basic" data-code="2"><strong>03 · BASIC AMENITIES</strong><span>Food, water and essentials</span></button><p id="sosResult" class="result" role="status">No request sent.</p></article>
+</section>
+<section class="grid lower">
+<article class="panel"><div class="panelhead"><div><h2>Wi-Fi flight control</h2><p>Commands remain locked unless firmware capability is confirmed.</p></div><span id="controlLock" class="tag warning">LOCKED</span></div>
+<div class="ownership"><label for="owner">Control device</label><select id="owner"><option value="LAPTOP">Laptop</option><option value="MOBILE">Mobile</option></select><button id="claim" class="secondary">Request control</button><span id="ownerState">No controller</span></div>
+<div class="armrow"><button id="arm" class="danger" disabled>ARM (disabled)</button><button id="disarm" class="secondary" disabled>DISARM</button><button id="land" class="secondary" disabled>LAND</button></div>
+<div class="pad"><span></span><button data-command="FORWARD" disabled>▲<small>FORWARD</small></button><span></span><button data-command="LEFT" disabled>◀<small>LEFT</small></button><button data-command="HOVER" disabled>●<small>HOVER</small></button><button data-command="RIGHT" disabled>▶<small>RIGHT</small></button><span></span><button data-command="BACKWARD" disabled>▼<small>BACKWARD</small></button><span></span></div>
+<div class="armrow"><button data-command="ASCEND" disabled>ASCEND</button><button data-command="DESCEND" disabled>DESCEND</button><button data-command="RETURN_TO_HOME" disabled>RETURN HOME</button></div>
+<p class="safety">Safety lock: this repository currently contains SOS dispatch and telemetry endpoints only. Flight commands are disabled until a validated RA6E2 command parser, command ACK path, failsafe and flight controller are implemented and tested. No motors are activated by this page.</p></article>
+<article class="panel"><div class="panelhead"><div><h2>Live hardware status</h2><p>Values from /api/status only; unavailable data is not simulated.</p></div><button id="refresh" class="secondary">Refresh</button></div><dl class="telemetry"><dt>DA16600 Wi-Fi</dt><dd id="tWifi">Unknown</dd><dt>RA6E2</dt><dd id="tMcu">Unknown</dd><dt>nRF24L01</dt><dd id="tRf">Unknown</dd><dt>MPU6050</dt><dd id="tImu">Unknown</dd><dt>Roll / Pitch</dt><dd id="tAttitude">N/A</dd><dt>Battery voltage</dt><dd id="tVoltage">N/A</dd></dl></article>
+</section>
+<section class="panel history"><h2>Latest event</h2><p id="events">Waiting for hardware connection.</p></section>
+</main>
+<dialog id="settings"><form method="dialog" id="settingsForm"><h2>Backend connection</h2><label>Backend base URL<input id="endpoint" type="url" placeholder="http://127.0.0.1:8080" required></label><label>Bearer token (optional)<input id="token" type="password" autocomplete="off"></label><p class="hint">Use the laptop backend URL on the same LAN when serving this page locally. GitHub Pages requires an HTTPS backend endpoint for phone/browser access.</p><div class="actions"><button class="secondary" value="cancel">Cancel</button><button id="save" value="default">Save & connect</button></div></form></dialog>
+<script src="app.js"></script>
+</body></html>
