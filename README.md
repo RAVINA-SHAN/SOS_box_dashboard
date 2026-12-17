@@ -1,138 +1,81 @@
-# UAV SOS Rescue Digital Twin & Wi-Fi Ground Control Station (GCS)
+# RESQ-UAV | Intelligent SOS Rescue Command Center
 
-Complete unified **UAV SOS Rescue Digital Twin and Wi-Fi Ground Control Station** for the **Renesas FPB-RA6E2 v2 + DA16600 + NRF24L01 + MPU6050 F450 Quadcopter** VLSI Design Contest project.
+**VLSI Design Contest 2027 — Renesas RA6E2 Embedded Control & Real-Time Communication Monitor**
 
----
-
-## 1. System Architecture
-
-```text
-LAPTOP / MOBILE BROWSER (http://127.0.0.1:8080 or http://<LAPTOP_IP>:8080)
-        |  Wi-Fi: HTTP REST + WebSocket (/ws) + PWA
-        v
-PYTHON FLASK + WEBSOCKET BACKEND (backend/server.py on 0.0.0.0:8080)
-        |  TCP Socket (Port 5000, newline-delimited JSON)
-        v
-DA16600 WI-FI MODULE (PMOD1 SCI9: TX=P109, RX=P110, RST=P005 @ 115200 8N1)
-        |
-        v
-RENESAS FPB-RA6E2 (R7FA6E2BB3CFM)
-        |
-        +------------------------------+
-        |                              |
-        v                              v
-   MPU6050 IMU (IICB0 P100/P101)  NRF24L01 (SW-SPI Ch100 250kbps "NODE1")
-        |                              |
-        v                              v
-  Flight Control & Safety         Arduino UNO SOS Box (3 Buttons)
-        |
-        v
-  4x 30A SimonK ESCs + A2212/8T 1800KV Motors (Disarmed by Default)
-```
+An industrial rescue-monitoring and embedded-debugging command center for the **RESQ-UAV** wireless SOS system. All telemetry, debug logs, RF counters, GPS coordinates, and motor diagnostics strictly reflect **real hardware events** — if no serial, TCP, or log source is connected, the UI explicitly reports `DISCONNECTED`, `NO GPS FIX`, or `N/A` with zero simulated data.
 
 ---
 
-## 2. Dashboard Pages (4 Views)
+## 1. Hardware Architecture
 
-1. **FLIGHT CONTROL** — Exclusive Laptop/Mobile control ownership (`Request`, `Handover`, `Release`), `ARM`/`DISARM`/`TAKEOFF`/`LAND`/`RETURN TO HOME`/`EMERGENCY STOP`, Directional Control Pad (`FORWARD`, `LEFT`, `HOVER`, `RIGHT`, `BACKWARD`, `ASCEND`, `DESCEND`), live parameters (`N/A` if unsupported), and command lifecycle/ACK viewer.
-2. **DIGITAL TWIN** — Interactive Three.js F450 quadcopter with 10 selectable components (Frame, Motors, ESCs, Propellers, RA6E2, DA16600, NRF24L01, MPU6050, 3S LiPo Battery, Antennas), camera presets (`Front`, `Side`, `Top`, `Reset`), zoom/rotate, component connection inspector, and clear separation between simulated rotor preview and actual MPU6050 attitude.
-3. **SOS RESCUE** — Dedicated SOS dispatch (`EMERGENCY`, `MEDICINE`, `BASIC AMENITIES`), 6-stage lifecycle (`Submitted`, `Sent to controller`, `Acknowledged`, `Rescue in progress`, `Completed`, `Failed`), NRF24L01 SOS Box reception status, and full SOS history table.
-4. **SYSTEM STATUS** — RA6E2, DA16600, NRF24L01, MPU6050 raw + attitude telemetry, Wi-Fi/TCP port 5000 status, battery status, and live diagnostics log stream.
+- **SOS Transmitter (Box Side):** Arduino UNO + 3 Push Buttons (`0 = EMERGENCY`, `1 = MEDICINE`, `2 = FOOD`) + NRF24L01
+- **UAV Receiver (Drone Side):** Renesas `BGK-RA6E2` evaluation board + NRF24L01 + GPS NEO module + HW-290 IMU/Sensor module (`IICB0` P100/P101) + DC-DC Buck Converter + 4× A2212/8T 1800KV Brushless Motors + 4× 30A ESCs
 
----
+### Preserved Firmware Pin Map & RF Config
 
-## 3. Bidirectional TCP Command & Telemetry Protocol (Port 5000)
+| Subsystem | Configuration / Pins |
+|---|---|
+| **NRF24L01 RF** | Address `NODE1`, Channel `100`, `250 KBPS`, `16-bit CRC`, `1 byte` payload, Auto-ACK ON |
+| **NRF24L01 Pins (RA6E2)** | `CE = P403/D9`, `CSN = P006/D8`, `SCK = P008/D7`, `MOSI = P105/D2`, `MISO = P500/D4` |
+| **HW-290 I2C (RA6E2)** | `IICB0 (P100/P101)` — MPU6050 (`0x68`/`0x69`), HMC5883L/QMC5883L, BMP180/BMP280 |
+| **Motor GPT PWM (50 Hz)** | `M1 (FL) = P301/D10 (GPT4B)`, `M2 (FR) = P409/D5 (GPT1A)`, `M3 (RR) = P408/D3 (GPT1B)`, `M4 (RL) = P113/D6 (GPT2A)` |
 
-All messages over TCP port `5000` (bridged by DA16600 `AT+TRTC` / `+TRDTC` / `\x1BS1` over `SCI9`) use **newline-delimited JSON** (`\n`).
-
-### A. Flight Command (`Backend -> RA6E2`)
-```json
-{
-  "message_type": "FLIGHT_COMMAND",
-  "command_id": "CMD-0001",
-  "command": "HOVER",
-  "source": "LAPTOP",
-  "sequence_number": 1
-}
-```
-### B. Command Acknowledgement (`RA6E2 -> Backend`)
-```json
-{
-  "message_type": "COMMAND_ACK",
-  "command_id": "CMD-0001",
-  "status": "REJECTED",
-  "controller_status": "CONNECTED",
-  "reason": "MOTORS_DISARMED"
-}
-```
-Supported ACK `status` values: `ACCEPTED`, `EXECUTED`, `REJECTED`, `TIMED_OUT` (backend timeout if RA6E2 does not respond).
-
-### C. SOS Request & Acknowledgement
-- `Backend -> RA6E2`: `{"message_type":"SOS_REQUEST","request_id":"SOS-...","message_code":0,"sos_type":"EMERGENCY","source":"MOBILE_DASHBOARD"}`
-- `RA6E2 -> Backend`: `{"request_id":"SOS-...","status":"received","device":"RA6E2","message_type":"EMERGENCY","message_code":0,"source":"PHONE"}`
-
-### D. Live Telemetry (`RA6E2 -> Backend`, 1 Hz + on events)
-```json
-{
-  "message_type": "TELEMETRY",
-  "mission": "STANDBY_NO_ACTIVE_SOS",
-  "hardware": {"da16600_wifi": true, "da16600_uart": true, "ra6e2_connected": true, "nrf24_initialized": true, "nrf24_packet_received": false, "nrf24_last_msg": "NONE", "wifi_ip": "192.168.1.45"},
-  "mpu6050": {"connected": true, "ax_g": 0.01, "ay_g": -0.01, "az_g": 1.00, "gx_dps": 0.1, "gy_dps": -0.1, "gz_dps": 0.0, "roll_deg": 0.4, "pitch_deg": -0.2},
-  "uav": {"esc_status": "DISABLED_SAFETY_LOCK", "armed": false, "flight_mode": "DISARMED", "battery_voltage": null}
-}
-```
+> Existing Renesas RA6E2 firmware, Arduino UNO transmitter code, NRF24 configuration, and hardware pin assignments are preserved unchanged.
 
 ---
 
-## 4. Installation, Running & Laptop/Mobile Access
+## 2. Dashboard Sections
 
-### Requirements
-- Python 3.10+ with `flask` and `simple-websocket` installed.
-- Renesas e2 studio / ARM GCC toolchain for `D:\Renesas\RA\e2studio_v2026-07_fsp_v6.6.0\eclipse\wifi`.
+1. **Section A – Live SOS Communication:** `EMERGENCY (0)`, `MEDICINE (1)`, `FOOD (2)` buttons, Arduino UNO ↔ RA6E2 event-triggered RF bridge, 4-stage pipeline (`Transmission Attempted`, `Hardware ACK Received`, `Packet Received by RA6E2`, `Payload Successfully Decoded`).
+2. **Section B – Renesas Debug Console:** Live color-coded firmware logs (`INFO` cyan, `SUCCESS` green, `WARNING` amber, `ERROR` red), filter pills (`All`, `NRF24`, `RX`, `SOS`, `GPS`, `MOTOR`, `ERROR`), Pause/Clear, and real serial command input (`STATUS`, `CHECK_RF`, `READ_IMU`, `MOTOR_STATUS`, etc.).
+3. **Section C – RF Communication Analysis:** Displays locked `NODE1` RF configuration and live packet counters (`N/A` until reported by firmware).
+4. **Section D – GPS Rescue Tracking:** Displays `NO GPS FIX` unless valid GPS fix coordinates arrive; renders an OpenStreetMap marker frame only on a real fix.
+5. **Section E – Four-Motor ESC Monitoring:** Separate cards for `M1`–`M4` with 30-second bench timers, explicit `Propellers Removed` unlock requirement, and an always-active `EMERGENCY STOP` button. Never infers physical motor rotation from PWM output alone.
+6. **Section F – System Health & Section G – Event History:** Live controller/radio/sensor health summary and timestamped event log table.
+7. **Presentation Mode:** Full-screen judging showcase banner highlighting all 7 architecture pillars.
 
-### Start Backend + Unified GCS Server
+---
+
+## 3. Running Locally (Python Backend + Dashboard)
+
 ```powershell
-# Optional operator token (recommended on shared Wi-Fi)
-$env:UAV_API_TOKEN = "choose-a-strong-token"
-python D:\SOS_box_dashboard\backend\server.py --http-host 0.0.0.0 --http-port 8080 --hw-port 5000
+cd D:\SOS_box_dashboard
+pip install flask pyserial simple-websocket
+python backend/server.py --http-host 0.0.0.0 --http-port 8080 --hw-port 5000
 ```
 
-### Laptop & Mobile Access
-1. Connect laptop, mobile phone, and DA16600MOD to the **same 2.4 GHz Wi-Fi network**.
-2. On **Laptop**, open `http://127.0.0.1:8080`.
-3. Find your laptop's LAN IP (`ipconfig`), then on **Mobile**, open `http://<LAPTOP_IP>:8080`. (Install as a PWA via **Add to Home Screen** if desired.)
-4. If `UAV_API_TOKEN` is set, click **Auth & Device** in the top bar on each device and enter the token + device role (`LAPTOP` / `MOBILE`).
-5. **Windows Firewall:** Allow inbound TCP ports `8080` (HTTP/WebSocket) and `5000` (DA16600MOD TCP client).
-6. **Firmware Wi-Fi Config:** Set `WIFI_CFG_AP_SSID`, `WIFI_CFG_AP_PASSPHRASE`, and `WIFI_CFG_DASH_TCP_HOST` (your `<LAPTOP_IP>`) locally in `wifi_driver.h` before flashing RA6E2 — **never commit credentials to git**.
+- **Laptop UI:** `http://127.0.0.1:8080`
+- **Mobile UI (same Wi-Fi):** `http://<YOUR_LAPTOP_IP>:8080`
+- **Optional Startup Flags:**
+  - `--serial-port COM5 --serial-baud 115200` (auto-connect USB-UART or J-Link VCOM)
+  - `--log-file C:\path\to\renesas_rtt.log` (tail e² studio RTT/Semihosting log file)
+
+Click **Hardware Link** in the top bar to scan/connect COM ports, attach a debug log file, or configure a remote backend URL when viewing via GitHub Pages.
 
 ---
 
-## 5. Safety Validation Checklist & Testing Procedure
+## 4. Structured Firmware JSON Schema
 
-- [x] `ENABLE_ESC_OUTPUTS = 0` in `board_init.h` (GPT ESC timers remain unopened by default).
-- [x] `MOTOR_OUTPUT_TEST_MODE = 1` in `motor_control.h` (hardware PWM clamped to `1000 us`).
-- [x] `ARM` rejected by RA6E2 while `ENABLE_ESC_OUTPUTS == 0` (`ESC_OUTPUTS_DISABLED_SAFETY_LOCK`).
-- [x] `TAKEOFF`, `LAND`, `RETURN_TO_HOME` rejected by RA6E2 (`AUTONOMOUS_GPS_BARO_NOT_IMPLEMENTED`).
-- [x] `ASCEND`, `DESCEND`, `FORWARD`, `BACKWARD`, `LEFT`, `RIGHT`, `HOVER` rejected while disarmed (`MOTORS_DISARMED`).
-- [x] `EMERGENCY_STOP` bypasses ownership lock, disarms motors, latches `emergency_stop`, and sets `MISSION_FAILSAFE_LOCKED`.
-- [x] MCU communication-loss failsafe (`WIFI_COMMS_FAILSAFE_MS = 3000 ms`) triggers `motor_control_emergency_stop()` if armed & link drops.
-- [x] Watchdog (`r_wdt` ~2.68 s) active and fed safely around AT calls.
-- [ ] **Bench Test (Propellers Removed):** Verify `DA16600` AP association, TCP port `5000` connection, 1 Hz telemetry on WebSocket, SOS codes `0/1/2` ACK, NRF24L01 Arduino UNO SOS Box RX, and `EMERGENCY_STOP` / `REJECTED` flight command ACKs.
+Both serial/TCP streams and `POST /api/ingest` accept line-delimited JSON events matching the RA6E2 firmware schema:
+
+```json
+{
+  "type": "RX",
+  "source": "RENESAS_RA6E2",
+  "message": "EMERGENCY",
+  "code": 0,
+  "status": "RECEIVED",
+  "valid": true,
+  "count": 1
+}
+```
+
+Raw debug lines (`[BOOT]`, `[PASS]`, `[INFO]`, `[WARN]`, `[ERROR]`, `[FIX]`) are also parsed into the Debug Console automatically.
 
 ---
 
-## 6. Implementation Status Table
+## 5. GitHub Pages & Safety Notes
 
-| Feature / Subsystem | Status | Notes |
-| :--- | :--- | :--- |
-| **5-Page White/Navy Responsive Dashboard & PWA** | **Newly Implemented** | [index.html](index.html), [css/styles.css](css/styles.css), [manifest.webmanifest](manifest.webmanifest), [sw.js](sw.js) |
-| **Three.js 3D F450 Digital Twin (10 Selectable Parts)** | **Newly Implemented** | [js/digital-twin.js](js/digital-twin.js) with offline `three.min.js` |
-| **Python Flask + WebSocket + TCP 5000 Backend** | **Modified / Extended** | [backend/server.py](backend/server.py) preserves `/api/status`, `/api/sos`, adds `/ws`, `/api/flight/command`, `/api/control/*` |
-| **Laptop & Mobile Exclusive Control Ownership** | **Newly Implemented** | Request / Handover / Release + server-side `403`/`409` conflict enforcement |
-| **DA16600 Baremetal TCP Client (Port 5000)** | **Already Implemented (Stage 3B)** | Verified FSP `AT+TRTC` / `\x1BS1` / `+TRDTC` / `+TRXTC` / `AT+TRTRM=1` |
-| **SOS Wi-Fi & NRF24L01 Protocol (`0/1/2`)** | **Preserved & Extended** | `nrf24l01.c/.h` untouched; genuine RA6E2 ACK required |
-| **RA6E2 `FLIGHT_COMMAND` Parser, Safety Lock & Failsafe** | **Modified / Extended** | [hardware_monitor.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/hardware_monitor.c), [dashboard_comm.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/dashboard_comm.c), [hal_entry.c](file:///D:/Renesas/RA/e2studio_v2026-07_fsp_v6.6.0/eclipse/wifi/src/hal_entry.c) |
-| **MPU6050 50 Hz Sampling & Roll/Pitch Complementary Filter** | **Already Implemented** | Real readings streamed at 1 Hz; Yaw angle remains `N/A` (no magnetometer) |
-| **3S LiPo Battery Voltage Sensor (`AN000 / P000`)** | **Not Yet Supported by Hardware/Firmware** | `BATTERY_MONITOR_ENABLED = 0`; reports `N/A` until resistor divider + ADC driver are wired |
-| **Autonomous `TAKEOFF` / `LAND` / `RTH` / Altitude Hold** | **Not Yet Supported by Firmware** | No GPS or barometer installed; safely rejected by RA6E2 |
-| **Hardware-in-the-Loop Bench Validation** | **Requires Hardware Testing** | Flash `ROVER_UAV.srec` with Wi-Fi SSID/host set and test with propellers removed |
+- Static files (`index.html`, `css/styles.css`, `js/api-client.js`, `js/app.js`) deploy directly on GitHub Pages without exposing credentials or secrets.
+- When opened on `github.io` without a local backend configured, the dashboard remains cleanly `DISCONNECTED` instead of attempting invalid WebSocket loops.
+- **Safety:** `ENABLE_ESC_OUTPUTS = 0` remains intact in firmware. Never test motors with propellers attached.

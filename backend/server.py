@@ -1,26 +1,31 @@
 #!/usr/bin/env python3
 """
-UAV SOS Rescue Digital Twin & Wi-Fi GCS Backend (Python Flask + WebSocket + TCP 5000)
+RESQ-UAV | Intelligent SOS Rescue Command Center Backend
+VLSI Design Contest 2027
 
-Bridges Laptop & Mobile browsers (HTTP/WebSocket on 0.0.0.0:8080) with
-DA16600 <-> SCI9 <-> Renesas RA6E2 hardware over TCP port 5000.
+Real hardware integration bridge:
+- Serves Command Center frontend & REST/WebSocket APIs on 0.0.0.0:8080
+- Hardware TCP Socket listener on 0.0.0.0:5000 (DA16600 <-> RA6E2)
+- USB Serial COM reader/writer via PySerial (RA6E2 UART or Arduino UNO TX)
+- Live Log File tailer (for J-Link RTT / e2 studio console captures)
+- HTTP JSON ingest endpoint (POST /api/ingest)
 
-CRITICAL SAFETY & INTEGRITY GUARANTEES:
-- Never fabricates RA6E2 acknowledgements, flight command execution, or sensor telemetry.
-- Returns 503 if RA6E2 TCP link is offline; returns 504 if RA6E2 ACK times out.
-- Enforces exclusive flight-control ownership across Laptop & Mobile devices.
-- Keeps Wi-Fi credentials & API secrets out of frontend source code.
+Strict integrity:
+- Never fabricates hardware logs, RF counts, GPS fixes, voltages, or motor rotations.
+- Displays DISCONNECTED when no live serial/TCP/log source is active.
 """
 
 import argparse
-import hmac
 import json
 import os
+import re
 import socket
 import threading
 import time
 from typing import Any, Dict, List, Optional, Set
 
+import serial
+import serial.tools.list_ports
 import simple_websocket
 from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.serving import make_server
@@ -30,68 +35,154 @@ DASHBOARD_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 VALID_SOS_CODES: Dict[int, str] = {
     0: "EMERGENCY",
     1: "MEDICINE",
-    2: "BASIC AMENITIES",
+    2: "FOOD",
 }
 
-ALLOWED_FLIGHT_COMMANDS: Set[str] = {
-    "ARM",
-    "DISARM",
-    "TAKEOFF",
-    "LAND",
-    "FORWARD",
-    "BACKWARD",
-    "LEFT",
-    "RIGHT",
-    "ASCEND",
-    "DESCEND",
-    "HOVER",
-    "RETURN_TO_HOME",
-    "EMERGENCY_STOP",
+MOTOR_CMD_MAP: Dict[str, str] = {
+    "M1": "MOTOR_TEST_M1",
+    "M2": "MOTOR_TEST_M2",
+    "M3": "MOTOR_TEST_M3",
+    "M4": "MOTOR_TEST_M4",
+    "STOP": "MOTOR_STOP",
 }
 
 
-class GcsBridgeState:
-    """Thread-safe shared state for RA6E2 TCP connection, ACKs, ownership, and WebSockets."""
+def utc_hms() -> str:
+    return time.strftime("%H:%M:%S", time.localtime())
 
-    def __init__(self, telemetry_stale_sec: float = 15.0, ownership_ttl_sec: float = 180.0) -> None:
+
+def classify_log(line: str) -> Dict[str, Any]:
+    upper = line.upper()
+    level = "INFO"
+    if "[ERROR]" in upper or "FAIL" in upper or "INVALID" in upper or "EMERGENCY MOTOR SHUTDOWN" in upper or "FAULT" in upper:
+        level = "ERROR"
+    elif "[WARN]" in upper or "WARNING" in upper or "TIMEOUT" in upper or "STALE" in upper:
+        level = "WARNING"
+    elif "[PASS]" in upper or "SUCCESS" in upper or "RECEIVED" in upper or "VALID ACK" in upper or "READY" in upper:
+        level = "SUCCESS"
+
+    tags: List[str] = []
+    if "NRF24" in upper or "CHECK_RF" in upper or "RPD" in upper or "FIFO" in upper or "NODE1" in upper:
+        tags.append("NRF24")
+    if '"TYPE":"RX"' in upper or "PACKET RECEIVED" in upper or "RX STATUS" in upper or "RX_DR" in upper:
+        tags.append("RX")
+    if "SOS" in upper or "EMERGENCY" in upper or "MEDICINE" in upper or "FOOD" in upper:
+        tags.append("SOS")
+    if "GPS" in upper or "NMEA" in upper or "LAT" in upper:
+        tags.append("GPS")
+    if "MOTOR" in upper or "ESC" in upper or "GPT" in upper or "PWM" in upper:
+        tags.append("MOTOR")
+    if level == "ERROR":
+        tags.append("ERROR")
+
+    return {"level": level, "tags": tags}
+
+
+class CommandCenterState:
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._hw_conn: Optional[socket.socket] = None
-        self._hw_peer: Optional[str] = None
-        self._last_hw_rx_monotonic: float = 0.0
-        self._telemetry_stale_sec = telemetry_stale_sec
-        self._ownership_ttl_sec = ownership_ttl_sec
-
-        self._latest_telemetry: Dict[str, Any] = {}
-        self._pending_sos_acks: Dict[str, Dict[str, Any]] = {}
-        self._pending_cmd_acks: Dict[str, Dict[str, Any]] = {}
         self._ws_clients: Set[simple_websocket.Server] = set()
 
-        self._owner: Dict[str, Any] = {
-            "owner_device_id": None,
-            "owner_device_type": None,
-            "owner_device_name": None,
-            "granted_at_iso": None,
-            "last_activity_mono": 0.0,
+        # Live hardware transport handles
+        self._tcp_conn: Optional[socket.socket] = None
+        self._tcp_peer: Optional[str] = None
+        self._serial_links: Dict[str, Dict[str, Any]] = {}
+        self._log_file_path: Optional[str] = None
+        self._log_file_stop = threading.Event()
+
+        self._logs: List[Dict[str, Any]] = []
+        self._events: List[Dict[str, Any]] = []
+        self._pending_sos_acks: Dict[str, Dict[str, Any]] = {}
+
+        # Real telemetry state (None / N/A until actually reported)
+        self._state: Dict[str, Any] = {
+            "connection_mode": "DISCONNECTED",
+            "sources": {
+                "tcp_5000": False,
+                "tcp_peer": None,
+                "serial_ports": [],
+                "log_file": None,
+            },
+            "console_meta": {
+                "mcu": "BGK-RA6E2 (N/A)",
+                "clocks": "N/A",
+                "rx_fifo": "N/A",
+                "last_payload": "N/A",
+                "decoded": "N/A",
+                "validation": "N/A",
+            },
+            "sos": {
+                "tx_attempted": False,
+                "hw_ack": None,
+                "ra6e2_received": False,
+                "payload_decoded": False,
+                "transmitter": "N/A",
+                "code": None,
+                "message": "N/A",
+                "timestamp": "N/A",
+                "tx_result": "N/A",
+                "hw_ack_result": "N/A",
+                "rx_result": "N/A",
+                "validation_result": "N/A",
+            },
+            "rf": {
+                "tx_count": None,
+                "hw_ack_count": None,
+                "rx_total": None,
+                "valid_count": None,
+                "invalid_count": None,
+                "failed_tx": None,
+                "last_rx_time": "N/A",
+            },
+            "gps": {
+                "present": False,
+                "fix": False,
+                "lat": None,
+                "lon": None,
+                "sats": None,
+                "last_update": "N/A",
+                "validity": "NO GPS FIX",
+            },
+            "motors": {
+                "outputs_enabled": False,
+                "armed": False,
+                "estop": False,
+                "freq_hz": 50,
+                "M1": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
+                "M2": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
+                "M3": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
+                "M4": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
+            },
+            "health": {
+                "ra6e2": "DISCONNECTED",
+                "nrf24": "N/A",
+                "gps": "N/A",
+                "sensor": "N/A",
+                "power_rail": "N/A (No ADC Sensor)",
+                "uptime_ms": None,
+                "comm_errors": 0,
+                "recoveries": 0,
+            },
         }
 
-    # ---------------- WebSocket Broadcast ----------------
+    # ---------------- WebSocket ----------------
 
-    def add_ws_client(self, ws: simple_websocket.Server) -> None:
+    def add_ws(self, ws: simple_websocket.Server) -> None:
         with self._lock:
             self._ws_clients.add(ws)
 
-    def remove_ws_client(self, ws: simple_websocket.Server) -> None:
+    def remove_ws(self, ws: simple_websocket.Server) -> None:
         with self._lock:
             self._ws_clients.discard(ws)
 
-    def broadcast_ws(self, message: Dict[str, Any]) -> None:
-        encoded = json.dumps(message)
+    def broadcast(self, msg: Dict[str, Any]) -> None:
+        raw = json.dumps(msg)
         with self._lock:
             clients = list(self._ws_clients)
-        dead: List[simple_websocket.Server] = []
+        dead = []
         for ws in clients:
             try:
-                ws.send(encoded)
+                ws.send(raw)
             except Exception:
                 dead.append(ws)
         if dead:
@@ -99,269 +190,451 @@ class GcsBridgeState:
                 for ws in dead:
                     self._ws_clients.discard(ws)
 
-    def emit_log(self, text: str) -> None:
-        self.broadcast_ws({"type": "log", "message": text})
+    def _refresh_connection_mode_locked(self) -> None:
+        tcp_up = self._tcp_conn is not None
+        serial_up = len(self._serial_links) > 0
+        log_up = self._log_file_path is not None
 
-    # ---------------- Ownership Management ----------------
+        self._state["sources"]["tcp_5000"] = tcp_up
+        self._state["sources"]["tcp_peer"] = self._tcp_peer
+        self._state["sources"]["serial_ports"] = [
+            {"port": p, "role": info["role"], "baud": info["baud"]}
+            for p, info in self._serial_links.items()
+        ]
+        self._state["sources"]["log_file"] = self._log_file_path
 
-    def _expire_owner_if_stale_locked(self) -> None:
-        if self._owner["owner_device_id"] is None:
-            return
-        if (time.monotonic() - self._owner["last_activity_mono"]) > self._ownership_ttl_sec:
-            self._owner.update({
-                "owner_device_id": None,
-                "owner_device_type": None,
-                "owner_device_name": None,
-                "granted_at_iso": None,
-                "last_activity_mono": 0.0,
-            })
+        modes = []
+        if serial_up:
+            modes.append("SERIAL LIVE")
+        if tcp_up:
+            modes.append("TCP 5000 LIVE")
+        if log_up:
+            modes.append("LOG TAIL LIVE")
 
-    def get_ownership_snapshot(self) -> Dict[str, Any]:
+        if modes:
+            self._state["connection_mode"] = " + ".join(modes)
+            if self._state["health"]["ra6e2"] == "DISCONNECTED":
+                self._state["health"]["ra6e2"] = "CONNECTED"
+        else:
+            self._state["connection_mode"] = "DISCONNECTED"
+            self._state["health"]["ra6e2"] = "DISCONNECTED"
+
+    def snapshot(self) -> Dict[str, Any]:
         with self._lock:
-            self._expire_owner_if_stale_locked()
+            self._refresh_connection_mode_locked()
             return {
-                "owner_device_id": self._owner["owner_device_id"],
-                "owner_device_type": self._owner["owner_device_type"],
-                "owner_device_name": self._owner["owner_device_name"],
-                "granted_at_iso": self._owner["granted_at_iso"],
+                "state": json.loads(json.dumps(self._state)),
+                "logs": list(self._logs[-150:]),
+                "events": list(self._events[:60]),
             }
 
-    def request_ownership(self, dev_id: str, dev_type: str, dev_name: str, force_handover: bool = False) -> tuple:
-        with self._lock:
-            self._expire_owner_if_stale_locked()
-            cur = self._owner["owner_device_id"]
-            if cur is None or cur == dev_id or force_handover:
-                self._owner.update({
-                    "owner_device_id": dev_id,
-                    "owner_device_type": dev_type,
-                    "owner_device_name": dev_name,
-                    "granted_at_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "last_activity_mono": time.monotonic(),
-                })
-                snap = dict(self._owner)
-                snap.pop("last_activity_mono", None)
-                ok = True
-            else:
-                snap = dict(self._owner)
-                snap.pop("last_activity_mono", None)
-                ok = False
-        if ok:
-            self.broadcast_ws({"type": "status_snapshot", "payload": self.build_status_snapshot()})
-            self.emit_log(f"Control ownership granted to {dev_type} ({dev_name} / {dev_id})")
-        return ok, snap
+    def _push_event_locked(self, source: str, event: str, message: str, status: str) -> Dict[str, Any]:
+        ev = {
+            "time": utc_hms(),
+            "source": source,
+            "event": event,
+            "message": message,
+            "status": status,
+        }
+        self._events.insert(0, ev)
+        if len(self._events) > 80:
+            self._events = self._events[:80]
+        return ev
 
-    def release_ownership(self, dev_id: str) -> tuple:
-        with self._lock:
-            self._expire_owner_if_stale_locked()
-            cur = self._owner["owner_device_id"]
-            if cur is None or cur == dev_id:
-                self._owner.update({
-                    "owner_device_id": None,
-                    "owner_device_type": None,
-                    "owner_device_name": None,
-                    "granted_at_iso": None,
-                    "last_activity_mono": 0.0,
-                })
-                ok = True
-            else:
-                ok = False
-            snap = dict(self._owner)
-            snap.pop("last_activity_mono", None)
-        if ok:
-            self.broadcast_ws({"type": "status_snapshot", "payload": self.build_status_snapshot()})
-            self.emit_log(f"Control ownership released by {dev_id}")
-        return ok, snap
+    def _push_log_locked(self, source: str, text: str, level: Optional[str] = None, tags: Optional[List[str]] = None) -> Dict[str, Any]:
+        meta = classify_log(text)
+        entry = {
+            "time": utc_hms(),
+            "source": source,
+            "text": text,
+            "level": level or meta["level"],
+            "tags": tags if tags is not None else meta["tags"],
+        }
+        self._logs.append(entry)
+        if len(self._logs) > 400:
+            self._logs = self._logs[-400:]
+        return entry
 
-    def touch_ownership_if_owner(self, dev_id: str) -> bool:
-        with self._lock:
-            self._expire_owner_if_stale_locked()
-            if self._owner["owner_device_id"] == dev_id:
-                self._owner["last_activity_mono"] = time.monotonic()
-                return True
-            return False
+    # ---------------- Real Data Ingestion ----------------
 
-    # ---------------- Hardware TCP Link ----------------
-
-    def set_connection(self, conn: Optional[socket.socket], peer: Optional[str]) -> None:
-        with self._lock:
-            self._hw_conn = conn
-            self._hw_peer = peer
-            if conn is None:
-                for entry in self._pending_sos_acks.values():
-                    entry["event"].set()
-                for entry in self._pending_cmd_acks.values():
-                    entry["event"].set()
-        self.broadcast_ws({"type": "status_snapshot", "payload": self.build_status_snapshot()})
-        self.emit_log(f"Hardware TCP {'connected: ' + peer if peer else 'disconnected'}")
-
-    def handle_hardware_line(self, raw_line: str) -> None:
+    def ingest_line(self, source: str, raw_line: str) -> None:
         line = raw_line.strip()
         if not line:
             return
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            print(f"[HW RX] Non-JSON ignored: {line[:120]}")
-            return
-        if not isinstance(msg, dict):
-            return
 
-        now = time.monotonic()
-        msg_type = msg.get("message_type")
+        # 1. Try JSON parsing first
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    self._handle_json_event(source, obj, line)
+                    return
+            except json.JSONDecodeError:
+                pass
+
+        # 2. Parse genuine RA6E2 / Arduino debug text line
+        with self._lock:
+            log_entry = self._push_log_locked(source, line)
+            ev_out = self._extract_text_telemetry_locked(source, line)
+            snap_state = json.loads(json.dumps(self._state))
+
+        self.broadcast({"type": "log", "entry": log_entry})
+        if ev_out:
+            self.broadcast({"type": "event", "entry": ev_out})
+        self.broadcast({"type": "state", "state": snap_state})
+
+    def _extract_text_telemetry_locked(self, source: str, line: str) -> Optional[Dict[str, Any]]:
+        upper = line.upper()
+        ts = utc_hms()
+        ev_out = None
+
+        if "BOARD: BGK-RA6E2" in upper or "R7FA6E2BB3CFM" in upper:
+            self._state["console_meta"]["mcu"] = "BGK-RA6E2 / R7FA6E2BB3CFM"
+            self._state["health"]["ra6e2"] = "RUNNING"
+            ev_out = self._push_event_locked("RA6E2", "BOOT", "Controller initialized", "PASS")
+        elif "CLOCKS:" in upper and "ICLK=" in upper:
+            self._state["console_meta"]["clocks"] = line.split("Clocks:", 1)[-1].strip()
+        elif "RX FIFO STATUS" in upper:
+            self._state["console_meta"]["rx_fifo"] = line.split(":", 1)[-1].strip()
+        elif "[CHECK_RF]" in upper:
+            self._state["health"]["nrf24"] = "PASS" if "VER=PASS" in upper else "FAIL"
+            m_fifo = re.search(r"FIFO=0x[0-9A-F]+", upper)
+            if m_fifo:
+                self._state["console_meta"]["rx_fifo"] = m_fifo.group(0)
+        elif "NRF24L01" in upper and "INITIALIZATION FAILED" in upper:
+            self._state["health"]["nrf24"] = "INIT FAILED"
+            self._state["health"]["comm_errors"] += 1
+            ev_out = self._push_event_locked("NRF24", "HW_FAULT", line, "ERROR")
+        elif "NRF24" in upper and ("RECOVER" in upper or "POR RECOVERY" in upper):
+            self._state["health"]["recoveries"] += 1
+            ev_out = self._push_event_locked("NRF24", "RECOVERY", line, "RECOVERED")
+        elif "NRF24L01+" in upper and "PASS" in upper:
+            self._state["health"]["nrf24"] = "PASS (LISTENING)"
+        elif "[SOS TX]" in upper:
+            # Arduino UNO TX serial line
+            self._state["sos"]["tx_attempted"] = True
+            self._state["sos"]["transmitter"] = "Arduino UNO (Serial)"
+            self._state["sos"]["timestamp"] = ts
+            self._state["sos"]["tx_result"] = "TRANSMITTED"
+            m_type = re.search(r"TYPE=(\d+)", upper)
+            if m_type:
+                self._state["sos"]["code"] = int(m_type.group(1))
+            if self._state["rf"]["tx_count"] is None:
+                self._state["rf"]["tx_count"] = 0
+            self._state["rf"]["tx_count"] += 1
+            if "RF_TX=OK" in upper:
+                self._state["sos"]["hw_ack"] = True
+                self._state["sos"]["hw_ack_result"] = "AUTO_ACK OK"
+                if self._state["rf"]["hw_ack_count"] is None:
+                    self._state["rf"]["hw_ack_count"] = 0
+                self._state["rf"]["hw_ack_count"] += 1
+            elif "NO_AUTO_ACK" in upper:
+                self._state["sos"]["hw_ack"] = False
+                self._state["sos"]["hw_ack_result"] = "NO AUTO ACK"
+                if self._state["rf"]["failed_tx"] is None:
+                    self._state["rf"]["failed_tx"] = 0
+                self._state["rf"]["failed_tx"] += 1
+            ev_out = self._push_event_locked("ARDUINO_UNO", "RF_TX", line, "SENT")
+        elif "[ESC]" in upper and "M1=" in upper:
+            m_en = "ENABLE=1" in upper
+            m_arm = "ARMED=1" in upper
+            m_est = "ESTOP=1" in upper
+            self._state["motors"]["outputs_enabled"] = m_en
+            self._state["motors"]["armed"] = m_arm
+            self._state["motors"]["estop"] = m_est
+            for idx, mk in enumerate(["M1", "M2", "M3", "M4"], start=1):
+                mm = re.search(rf"M{idx}=(\d+)", upper)
+                if mm:
+                    self._state["motors"][mk]["pulse_us"] = int(mm.group(1))
+                self._state["motors"][mk]["init"] = "ENABLED" if m_en else "DISABLED_SAFE"
+                self._state["motors"][mk]["state"] = "ESTOP" if m_est else ("ARMED" if m_arm else "DISARMED")
+            ev_out = self._push_event_locked("RA6E2", "MOTOR_STATUS", line, "OK")
+        elif "EMERGENCY MOTOR SHUTDOWN" in upper:
+            self._state["motors"]["estop"] = True
+            self._state["motors"]["armed"] = False
+            for mk in ["M1", "M2", "M3", "M4"]:
+                self._state["motors"][mk]["state"] = "ESTOP"
+                self._state["motors"][mk]["fault"] = line[:48]
+            ev_out = self._push_event_locked("RA6E2", "MOTOR_FAULT", line, "ESTOP")
+        elif "UPTIME" in upper and "MS" in upper:
+            mu = re.search(r"UPTIME\s*:\s*(\d+)\s*MS", upper)
+            if mu:
+                self._state["health"]["uptime_ms"] = int(mu.group(1))
+
+        return ev_out
+
+    def _handle_json_event(self, source: str, obj: Dict[str, Any], raw_line: str) -> None:
+        ts = utc_hms()
+        ev_out = None
+        rf_trigger = False
 
         with self._lock:
-            self._last_hw_rx_monotonic = now
+            msg_type = obj.get("type") or obj.get("message_type")
 
-            # 1. Flight command ACK from RA6E2
-            cmd_id = msg.get("command_id")
-            if msg_type == "COMMAND_ACK" and isinstance(cmd_id, str) and cmd_id in self._pending_cmd_acks:
-                self._pending_cmd_acks[cmd_id]["ack"] = msg
-                self._pending_cmd_acks[cmd_id]["event"].set()
-                return
+            # 1. Exact RA6E2 RX JSON schema: {"type":"RX","source":"RENESAS_RA6E2","message":"EMERGENCY","code":0,"status":"RECEIVED","valid":true,"count":1}
+            if msg_type == "RX":
+                code = obj.get("code")
+                message = str(obj.get("message") or "UNKNOWN")
+                valid = bool(obj.get("valid"))
+                status = str(obj.get("status") or ("RECEIVED" if valid else "INVALID"))
+                cnt = obj.get("count")
 
-            # 2. SOS ACK from RA6E2 (both new SOS_ACK and legacy status=="received")
-            req_id = msg.get("request_id")
-            if (
-                isinstance(req_id, str)
-                and req_id in self._pending_sos_acks
-                and msg.get("device") == "RA6E2"
-                and msg.get("status") == "received"
-            ):
-                self._pending_sos_acks[req_id]["ack"] = msg
-                self._pending_sos_acks[req_id]["event"].set()
-                return
+                self._state["console_meta"]["last_payload"] = f"code={code}"
+                self._state["console_meta"]["decoded"] = message
+                self._state["console_meta"]["validation"] = "VALID" if valid else "INVALID"
 
-            # 3. Telemetry update
-            self._latest_telemetry = msg
+                self._state["sos"].update({
+                    "tx_attempted": True,
+                    "ra6e2_received": True,
+                    "payload_decoded": valid,
+                    "transmitter": self._state["sos"]["transmitter"] if self._state["sos"]["transmitter"] != "N/A" else "Arduino UNO (nRF24L01)",
+                    "code": code,
+                    "message": message,
+                    "timestamp": ts,
+                    "rx_result": status,
+                    "validation_result": "VALID CRC/CODE" if valid else "INVALID SOS CODE",
+                })
+                if self._state["rf"]["rx_total"] is None:
+                    self._state["rf"]["rx_total"] = 0
+                if self._state["rf"]["valid_count"] is None:
+                    self._state["rf"]["valid_count"] = 0
+                if self._state["rf"]["invalid_count"] is None:
+                    self._state["rf"]["invalid_count"] = 0
 
-        self.broadcast_ws({"type": "status_snapshot", "payload": self.build_status_snapshot()})
+                self._state["rf"]["rx_total"] += 1
+                if valid:
+                    self._state["rf"]["valid_count"] = cnt if isinstance(cnt, int) else (self._state["rf"]["valid_count"] + 1)
+                else:
+                    self._state["rf"]["invalid_count"] += 1
+                    self._state["health"]["comm_errors"] += 1
+                self._state["rf"]["last_rx_time"] = ts
 
-    def register_sos_waiter(self, request_id: str) -> threading.Event:
-        ev = threading.Event()
+                self._state["health"]["nrf24"] = "PASS (RX ACTIVE)"
+                rf_trigger = True
+                log_entry = self._push_log_locked(source, raw_line, "SUCCESS" if valid else "ERROR", ["RX", "SOS", "NRF24"] + ([] if valid else ["ERROR"]))
+                ev_out = self._push_event_locked(
+                    str(obj.get("source") or "RENESAS_RA6E2"),
+                    "SOS_RX" if valid else "SOS_INVALID",
+                    f"{message} (code={code})",
+                    status,
+                )
+
+            # 2. SOS ACK from RA6E2 TCP/Serial
+            elif msg_type == "SOS_ACK" or (isinstance(obj.get("request_id"), str) and obj.get("device") == "RA6E2"):
+                req_id = obj.get("request_id")
+                if req_id in self._pending_sos_acks:
+                    self._pending_sos_acks[req_id]["ack"] = obj
+                    self._pending_sos_acks[req_id]["event"].set()
+                rf_trigger = True
+                log_entry = self._push_log_locked(source, raw_line, "SUCCESS", ["SOS", "RX"])
+                ev_out = self._push_event_locked("RENESAS_RA6E2", "SOS_ACK", f"{obj.get('message_type_label', obj.get('message_type', 'SOS'))}", "ACKNOWLEDGED")
+
+            # 3. Telemetry JSON from dashboard_comm.c
+            elif msg_type == "TELEMETRY":
+                hw = obj.get("hardware") if isinstance(obj.get("hardware"), dict) else {}
+                mpu = obj.get("mpu6050") if isinstance(obj.get("mpu6050"), dict) else {}
+                hw290 = obj.get("hw290") if isinstance(obj.get("hw290"), dict) else {}
+                gps = obj.get("gps") if isinstance(obj.get("gps"), dict) else {}
+                uav = obj.get("uav") if isinstance(obj.get("uav"), dict) else {}
+                nav = obj.get("nav") if isinstance(obj.get("nav"), dict) else {}
+
+                self._state["health"]["ra6e2"] = "CONNECTED (RUNNING)" if hw.get("ra6e2_connected") else self._state["health"]["ra6e2"]
+                if "nrf24_initialized" in hw:
+                    self._state["health"]["nrf24"] = "INITIALIZED" if hw["nrf24_initialized"] else "FAULT"
+                if mpu.get("connected") is True:
+                    self._state["health"]["sensor"] = (
+                        f"MPU6050 OK (ax={mpu.get('ax_g')}g ay={mpu.get('ay_g')}g az={mpu.get('az_g')}g)"
+                    )
+                elif mpu.get("connected") is False:
+                    self._state["health"]["sensor"] = "HW-290 / MPU6050 NOT DETECTED"
+
+                if isinstance(uav.get("battery_voltage"), (int, float)):
+                    self._state["health"]["power_rail"] = f"{uav['battery_voltage']:.2f} V"
+                else:
+                    self._state["health"]["power_rail"] = "N/A (No ADC Sensor)"
+
+                if gps.get("fix") is True and isinstance(gps.get("lat"), (int, float)) and isinstance(gps.get("lon"), (int, float)):
+                    self._state["gps"] = {
+                        "present": True,
+                        "fix": True,
+                        "lat": gps["lat"],
+                        "lon": gps["lon"],
+                        "sats": gps.get("sats"),
+                        "last_update": ts,
+                        "validity": "VALID 3D FIX",
+                    }
+                    self._state["health"]["gps"] = f"FIX ({gps.get('sats', '?')} sats)"
+                else:
+                    self._state["gps"]["present"] = bool(gps.get("present"))
+                    self._state["gps"]["fix"] = False
+                    self._state["gps"]["validity"] = "NO GPS FIX"
+                    self._state["health"]["gps"] = str(gps.get("status") or "NO GPS FIX")
+
+                outputs_en = bool(uav.get("outputs_enabled"))
+                armed = bool(uav.get("armed"))
+                esc_str = str(uav.get("esc_status") or "N/A")
+                self._state["motors"]["outputs_enabled"] = outputs_en
+                self._state["motors"]["armed"] = armed
+                for idx, mk in enumerate(["M1", "M2", "M3", "M4"]):
+                    self._state["motors"][mk]["init"] = esc_str
+                    self._state["motors"][mk]["state"] = "ARMED" if armed else "DISARMED"
+                    if idx == 0 and isinstance(nav.get("m1_hw_us"), int):
+                        self._state["motors"][mk]["pulse_us"] = nav["m1_hw_us"]
+
+                log_entry = self._push_log_locked(source, raw_line, "INFO", ["NRF24"] if hw.get("nrf24_initialized") else [])
+
+            else:
+                log_entry = self._push_log_locked(source, raw_line)
+
+            snap_state = json.loads(json.dumps(self._state))
+
+        self.broadcast({"type": "log", "entry": log_entry})
+        if ev_out:
+            self.broadcast({"type": "event", "entry": ev_out})
+        if rf_trigger:
+            self.broadcast({"type": "rf_pulse"})
+        self.broadcast({"type": "state", "state": snap_state})
+
+    # ---------------- Serial / TCP / File Transports ----------------
+
+    def set_tcp_connection(self, conn: Optional[socket.socket], peer: Optional[str]) -> None:
         with self._lock:
-            self._pending_sos_acks[request_id] = {"event": ev, "ack": None}
-        return ev
+            self._tcp_conn = conn
+            self._tcp_peer = peer
+            self._refresh_connection_mode_locked()
+            snap_state = json.loads(json.dumps(self._state))
+        self.broadcast({"type": "state", "state": snap_state})
 
-    def pop_sos_ack(self, request_id: str) -> Optional[Dict[str, Any]]:
+    def send_command_to_ra6e2(self, cmd_str: str) -> bool:
+        line = (cmd_str.strip() + "\n").encode("utf-8")
         with self._lock:
-            entry = self._pending_sos_acks.pop(request_id, None)
-            return entry["ack"] if entry else None
+            # Prefer RA6E2 serial link if open, else TCP 5000
+            for port, info in self._serial_links.items():
+                if info["role"] == "ra6e2":
+                    try:
+                        info["ser"].write(line)
+                        return True
+                    except Exception:
+                        pass
+            if self._tcp_conn is not None:
+                try:
+                    self._tcp_conn.sendall(line)
+                    return True
+                except OSError:
+                    return False
+        return False
 
-    def register_cmd_waiter(self, command_id: str) -> threading.Event:
-        ev = threading.Event()
+    def send_json_tcp(self, obj: Dict[str, Any]) -> bool:
         with self._lock:
-            self._pending_cmd_acks[command_id] = {"event": ev, "ack": None}
-        return ev
-
-    def pop_cmd_ack(self, command_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            entry = self._pending_cmd_acks.pop(command_id, None)
-            return entry["ack"] if entry else None
-
-    def send_json_line_to_ra6e2(self, payload: Dict[str, Any]) -> bool:
-        wire_line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        with self._lock:
-            conn = self._hw_conn
+            conn = self._tcp_conn
         if conn is None:
             return False
         try:
-            conn.sendall(wire_line)
+            conn.sendall((json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8"))
             return True
-        except OSError as exc:
-            print(f"[HW TX ERROR] {exc}")
+        except OSError:
             return False
 
-    def build_status_snapshot(self) -> Dict[str, Any]:
+    def open_serial_port(self, port: str, baud: int, role: str) -> None:
         with self._lock:
-            conn_active = self._hw_conn is not None
-            age = (time.monotonic() - self._last_hw_rx_monotonic) if self._last_hw_rx_monotonic else None
-            fresh = conn_active and age is not None and age <= self._telemetry_stale_sec
-            tel = dict(self._latest_telemetry) if fresh else {}
-            peer = self._hw_peer
-            self._expire_owner_if_stale_locked()
-            owner_snap = {
-                "owner_device_id": self._owner["owner_device_id"],
-                "owner_device_type": self._owner["owner_device_type"],
-                "owner_device_name": self._owner["owner_device_name"],
-                "granted_at_iso": self._owner["granted_at_iso"],
-            }
+            if port in self._serial_links:
+                return
+        ser = serial.Serial(port=port, baudrate=baud, timeout=0.25)
+        stop_ev = threading.Event()
+        info = {"ser": ser, "baud": baud, "role": role, "stop": stop_ev}
+        with self._lock:
+            self._serial_links[port] = info
+            self._refresh_connection_mode_locked()
+            ev_out = self._push_event_locked("SYSTEM", "SERIAL_CONNECT", f"{port} @ {baud} ({role})", "CONNECTED")
+            snap_state = json.loads(json.dumps(self._state))
 
-        if not conn_active:
-            return {
-                "bridge_connected": True,
-                "hardware_peer": None,
-                "control_ownership": owner_snap,
-                "mission": None,
-                "hardware": {
-                    "da16600_wifi": None,
-                    "da16600_uart": None,
-                    "ra6e2_connected": False,
-                    "nrf24_initialized": None,
-                    "nrf24_packet_received": None,
-                    "wifi_ip": None,
-                },
-                "mpu6050": {},
-                "uav": {},
-            }
+        self.broadcast({"type": "event", "entry": ev_out})
+        self.broadcast({"type": "state", "state": snap_state})
 
-        sensors = tel.get("sensors") if isinstance(tel.get("sensors"), dict) else {}
-        hw_block = tel.get("hardware") if isinstance(tel.get("hardware"), dict) else {}
-        uav_block = tel.get("uav") if isinstance(tel.get("uav"), dict) else {}
-        mpu_block = tel.get("mpu6050") if isinstance(tel.get("mpu6050"), dict) else {}
+        def reader():
+            try:
+                while not stop_ev.is_set():
+                    raw = ser.readline()
+                    if raw:
+                        txt = raw.decode("utf-8", errors="replace").strip()
+                        if txt:
+                            self.ingest_line(f"SERIAL:{port}", txt)
+            except Exception as exc:
+                with self._lock:
+                    err_log = self._push_log_locked("SYSTEM", f"[ERROR] Serial {port} closed: {exc}", "ERROR", ["ERROR"])
+                self.broadcast({"type": "log", "entry": err_log})
+            finally:
+                try:
+                    ser.close()
+                except Exception:
+                    pass
+                with self._lock:
+                    self._serial_links.pop(port, None)
+                    self._refresh_connection_mode_locked()
+                    snap2 = json.loads(json.dumps(self._state))
+                self.broadcast({"type": "state", "state": snap2})
 
-        return {
-            "bridge_connected": True,
-            "hardware_peer": peer,
-            "telemetry_age_sec": round(age, 2) if age is not None else None,
-            "control_ownership": owner_snap,
-            "mission": tel.get("mission"),
-            "hardware": {
-                "da16600_wifi": hw_block.get("da16600_wifi", True if conn_active else None),
-                "da16600_uart": hw_block.get("da16600_uart", True if fresh else None),
-                "ra6e2_connected": hw_block.get("ra6e2_connected", fresh),
-                "nrf24_initialized": hw_block.get("nrf24_initialized", sensors.get("nrf24")),
-                "nrf24_packet_received": hw_block.get("nrf24_packet_received"),
-                "nrf24_last_msg": hw_block.get("nrf24_last_msg"),
-                "wifi_ip": hw_block.get("wifi_ip"),
-            },
-            "mpu6050": {
-                "connected": mpu_block.get("connected", sensors.get("mpu6050")),
-                "ax_g": mpu_block.get("ax_g"),
-                "ay_g": mpu_block.get("ay_g"),
-                "az_g": mpu_block.get("az_g"),
-                "gx_dps": mpu_block.get("gx_dps"),
-                "gy_dps": mpu_block.get("gy_dps"),
-                "gz_dps": mpu_block.get("gz_dps"),
-                "roll_deg": mpu_block.get("roll_deg", sensors.get("roll_deg")),
-                "pitch_deg": mpu_block.get("pitch_deg", sensors.get("pitch_deg")),
-                "yaw_deg": mpu_block.get("yaw_deg"),
-            },
-            "uav": {
-                "motors": uav_block.get("motors"),
-                "esc_status": uav_block.get("esc_status", sensors.get("motors")),
-                "armed": uav_block.get("armed"),
-                "flight_mode": uav_block.get("flight_mode"),
-                "target_altitude_m": uav_block.get("target_altitude_m"),
-                "actual_altitude_m": uav_block.get("actual_altitude_m"),
-                "battery_voltage": uav_block.get("battery_voltage"),
-                "battery_status": uav_block.get("battery_status", tel.get("battery")),
-                "wifi_status": uav_block.get("wifi_status", tel.get("uav_status")),
-            },
-        }
+        threading.Thread(target=reader, daemon=True).start()
+
+    def close_serial_port(self, port: str) -> None:
+        with self._lock:
+            info = self._serial_links.get(port)
+            if not info:
+                return
+            info["stop"].set()
+            try:
+                info["ser"].close()
+            except Exception:
+                pass
+
+    def attach_log_file(self, path: str) -> None:
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+        self._log_file_stop.set()
+        time.sleep(0.05)
+        self._log_file_stop = threading.Event()
+        stop_ev = self._log_file_stop
+
+        with self._lock:
+            self._log_file_path = path
+            self._refresh_connection_mode_locked()
+            snap_state = json.loads(json.dumps(self._state))
+        self.broadcast({"type": "state", "state": snap_state})
+
+        def tailer():
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                while not stop_ev.is_set():
+                    line = f.readline()
+                    if line:
+                        self.ingest_line("LOG_FILE", line)
+                    else:
+                        time.sleep(0.15)
+
+        threading.Thread(target=tailer, daemon=True).start()
+
+    def register_sos_waiter(self, req_id: str) -> threading.Event:
+        ev = threading.Event()
+        with self._lock:
+            self._pending_sos_acks[req_id] = {"event": ev, "ack": None}
+        return ev
+
+    def pop_sos_ack(self, req_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            entry = self._pending_sos_acks.pop(req_id, None)
+            return entry["ack"] if entry else None
 
 
-def run_hardware_tcp_server(host: str, port: int, state: GcsBridgeState) -> None:
+def run_tcp_server(host: str, port: int, state: CommandCenterState) -> None:
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((host, port))
     srv.listen(2)
-    print(f"[HW TCP] Listening for DA16600/RA6E2 on {host}:{port}")
-
+    print(f"[HW TCP] Listening for DA16600/RA6E2 on {host}:{port}", flush=True)
     while True:
         conn, addr = srv.accept()
         peer = f"{addr[0]}:{addr[1]}"
-        print(f"[HW TCP] Connected: {peer}")
-        state.set_connection(conn, peer)
+        print(f"[HW TCP] Connected: {peer}", flush=True)
+        state.set_tcp_connection(conn, peer)
         buf = ""
         try:
             while True:
@@ -371,71 +644,48 @@ def run_hardware_tcp_server(host: str, port: int, state: GcsBridgeState) -> None
                 buf += chunk.decode("utf-8", errors="replace")
                 while "\n" in buf:
                     line, buf = buf.split("\n", 1)
-                    state.handle_hardware_line(line)
-        except OSError as exc:
-            print(f"[HW TCP] Error ({peer}): {exc}")
+                    state.ingest_line("TCP_5000", line)
+        except OSError:
+            pass
         finally:
-            print(f"[HW TCP] Disconnected: {peer}")
-            state.set_connection(None, None)
+            print(f"[HW TCP] Disconnected: {peer}", flush=True)
+            state.set_tcp_connection(None, None)
             try:
                 conn.close()
             except OSError:
                 pass
 
 
-def create_app(
-    state: GcsBridgeState,
-    cors_origin: str,
-    api_token: str,
-    ack_timeout_sec: float,
-) -> Flask:
+def create_app(state: CommandCenterState) -> Flask:
     app = Flask(__name__, static_folder=None)
 
-    def check_token(allow_query: bool = False) -> bool:
-        if not api_token:
-            return True
-        auth_hdr = request.headers.get("Authorization", "")
-        if hmac.compare_digest(auth_hdr, f"Bearer {api_token}"):
-            return True
-        if allow_query:
-            q_tok = request.args.get("token", "")
-            if hmac.compare_digest(q_tok, api_token):
-                return True
-        return False
-
     @app.after_request
-    def add_cors_headers(resp: Response) -> Response:
-        resp.headers["Access-Control-Allow-Origin"] = cors_origin
+    def add_headers(resp: Response) -> Response:
+        resp.headers["Access-Control-Allow-Origin"] = "*"
         resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Device-Id, X-Device-Type, X-Device-Name"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
         resp.headers["Cache-Control"] = "no-store"
         return resp
-
-    # ---------------- Static Frontend & PWA ----------------
 
     @app.route("/")
     def index():
         return send_from_directory(DASHBOARD_ROOT, "index.html")
 
     @app.route("/<path:rel_path>")
-    def static_assets(rel_path: str):
+    def static_files(rel_path: str):
         if rel_path.startswith("api/") or rel_path.startswith("backend/") or rel_path.startswith(".git"):
             return jsonify({"error": "Not found"}), 404
-        full_path = os.path.abspath(os.path.join(DASHBOARD_ROOT, rel_path))
-        if not full_path.startswith(DASHBOARD_ROOT) or not os.path.isfile(full_path):
+        full = os.path.abspath(os.path.join(DASHBOARD_ROOT, rel_path))
+        if not full.startswith(DASHBOARD_ROOT) or not os.path.isfile(full):
             return jsonify({"error": "Not found"}), 404
         return send_from_directory(DASHBOARD_ROOT, rel_path)
 
-    # ---------------- WebSocket Live Stream ----------------
-
     @app.route("/ws", websocket=True)
-    def ws_endpoint():
-        if not check_token(allow_query=True):
-            return jsonify({"error": "Unauthorized"}), 401
+    def ws_stream():
         ws = simple_websocket.Server.accept(request.environ)
-        state.add_ws_client(ws)
+        state.add_ws(ws)
         try:
-            ws.send(json.dumps({"type": "status_snapshot", "payload": state.build_status_snapshot()}))
+            ws.send(json.dumps({"type": "init", "payload": state.snapshot()}))
             while True:
                 data = ws.receive(timeout=30)
                 if data is None:
@@ -443,233 +693,170 @@ def create_app(
         except simple_websocket.ConnectionClosed:
             pass
         finally:
-            state.remove_ws_client(ws)
+            state.remove_ws(ws)
         return ""
 
-    # ---------------- REST APIs ----------------
+    @app.route("/api/snapshot", methods=["GET"])
+    def api_snapshot():
+        return jsonify(state.snapshot())
 
-    @app.route("/api/status", methods=["GET", "OPTIONS"])
-    def api_status():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
-        return jsonify(state.build_status_snapshot())
+    @app.route("/api/serial/ports", methods=["GET"])
+    def api_serial_ports():
+        ports = [
+            {"device": p.device, "description": p.description, "hwid": p.hwid}
+            for p in serial.tools.list_ports.comports()
+        ]
+        return jsonify({"ports": ports})
 
-    @app.route("/api/control/status", methods=["GET", "OPTIONS"])
-    def api_control_status():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
-        return jsonify({"control_ownership": state.get_ownership_snapshot()})
-
-    @app.route("/api/control/request", methods=["POST", "OPTIONS"])
-    def api_control_request():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
+    @app.route("/api/serial/connect", methods=["POST"])
+    def api_serial_connect():
         body = request.get_json(silent=True) or {}
-        dev_id = str(body.get("device_id") or "").strip()
-        dev_type = str(body.get("device_type") or "LAPTOP").strip().upper()
-        dev_name = str(body.get("device_name") or dev_type).strip()[:32]
-        if not dev_id:
-            return jsonify({"error": "device_id is required"}), 400
-        ok, snap = state.request_ownership(dev_id, dev_type, dev_name, force_handover=False)
-        if not ok:
-            return jsonify({"error": "Control currently held by another device", "control_ownership": snap}), 409
-        return jsonify({"status": "GRANTED", "control_ownership": snap})
+        port = str(body.get("port") or "").strip()
+        baud = int(body.get("baud") or 115200)
+        role = str(body.get("role") or "ra6e2").strip()
+        if not port:
+            return jsonify({"error": "Serial port is required"}), 400
+        try:
+            state.open_serial_port(port, baud, role)
+            return jsonify({"status": "connected", "port": port, "baud": baud, "role": role})
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 500
 
-    @app.route("/api/control/handover", methods=["POST", "OPTIONS"])
-    def api_control_handover():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
+    @app.route("/api/serial/disconnect", methods=["POST"])
+    def api_serial_disconnect():
         body = request.get_json(silent=True) or {}
-        dev_id = str(body.get("device_id") or "").strip()
-        dev_type = str(body.get("device_type") or "LAPTOP").strip().upper()
-        dev_name = str(body.get("device_name") or dev_type).strip()[:32]
-        if not dev_id:
-            return jsonify({"error": "device_id is required"}), 400
-        _, snap = state.request_ownership(dev_id, dev_type, dev_name, force_handover=True)
-        return jsonify({"status": "HANDED_OVER", "control_ownership": snap})
+        port = str(body.get("port") or "").strip()
+        if not port:
+            return jsonify({"error": "Serial port is required"}), 400
+        state.close_serial_port(port)
+        return jsonify({"status": "disconnected", "port": port})
 
-    @app.route("/api/control/release", methods=["POST", "OPTIONS"])
-    def api_control_release():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
+    @app.route("/api/serial/send", methods=["POST"])
+    def api_serial_send():
         body = request.get_json(silent=True) or {}
-        dev_id = str(body.get("device_id") or "").strip()
-        if not dev_id:
-            return jsonify({"error": "device_id is required"}), 400
-        ok, snap = state.release_ownership(dev_id)
-        if not ok:
-            return jsonify({"error": "Only current owner can release control", "control_ownership": snap}), 403
-        return jsonify({"status": "RELEASED", "control_ownership": snap})
+        cmd = str(body.get("command") or "").strip()
+        if not cmd:
+            return jsonify({"error": "Command is required"}), 400
+        if not state.send_command_to_ra6e2(cmd):
+            return jsonify({"error": "No live RA6E2 serial or TCP 5000 connection active"}), 503
+        state.ingest_line("DASHBOARD_TX", f"[CMD TX] {cmd}")
+        return jsonify({"status": "sent", "command": cmd})
 
-    @app.route("/api/sos", methods=["POST", "OPTIONS"])
-    def api_sos():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
+    @app.route("/api/log-file/attach", methods=["POST"])
+    def api_attach_log():
+        body = request.get_json(silent=True) or {}
+        path = str(body.get("path") or "").strip()
+        try:
+            state.attach_log_file(path)
+            return jsonify({"status": "attached", "path": path})
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
 
+    @app.route("/api/ingest", methods=["POST"])
+    def api_ingest():
         body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return jsonify({"error": "JSON object required"}), 400
+        if isinstance(body, dict):
+            state.ingest_line(str(body.get("source") or "INGEST"), json.dumps(body))
+            return jsonify({"status": "ok"})
+        raw = request.get_data(as_text=True)
+        if raw:
+            for line in raw.splitlines():
+                state.ingest_line("INGEST", line)
+            return jsonify({"status": "ok"})
+        return jsonify({"error": "Empty payload"}), 400
 
-        req_id = body.get("request_id")
+    @app.route("/api/sos", methods=["POST"])
+    def api_sos():
+        body = request.get_json(silent=True) or {}
+        req_id = str(body.get("request_id") or "").strip()
         code = body.get("message_code")
-        if not isinstance(req_id, str) or not req_id.strip():
-            return jsonify({"error": "Valid request_id is required"}), 400
-        if not isinstance(code, int) or isinstance(code, bool) or code not in VALID_SOS_CODES:
-            return jsonify({"error": "Invalid message_code; allowed: 0 (EMERGENCY), 1 (MEDICINE), 2 (BASIC AMENITIES)"}), 400
+        if not req_id or not isinstance(code, int) or isinstance(code, bool) or code not in VALID_SOS_CODES:
+            return jsonify({"error": "Valid request_id and message_code (0, 1, 2) required"}), 400
 
-        req_id = req_id.strip()
-        canonical_type = VALID_SOS_CODES[code]
-        wire_payload = {
+        label = VALID_SOS_CODES[code]
+        wait_ev = state.register_sos_waiter(req_id)
+        wire = {
             "message_type": "SOS_REQUEST",
             "request_id": req_id,
             "message_code": code,
-            "sos_type": canonical_type,
-            "source": str(body.get("source") or "MOBILE_DASHBOARD"),
+            "sos_type": label,
+            "source": "COMMAND_CENTER",
         }
-
-        state.broadcast_ws({"type": "sos_update", "payload": {"request_id": req_id, "sos_status": "Sent to controller"}})
-        wait_ev = state.register_sos_waiter(req_id)
-        if not state.send_json_line_to_ra6e2(wire_payload):
+        if not state.send_json_tcp(wire):
             state.pop_sos_ack(req_id)
-            state.broadcast_ws({"type": "sos_update", "payload": {"request_id": req_id, "sos_status": "Failed"}})
             return jsonify({
                 "request_id": req_id,
-                "status": "not_connected",
-                "sos_status": "Failed",
-                "da16600_received": False,
-                "ra6e2_received": False,
-                "error": "DA16600 / RA6E2 TCP link (port 5000) is not connected.",
+                "status": "disconnected",
+                "error": "No live RA6E2 TCP 5000 connection. Connect hardware or use physical Arduino UNO SOS buttons.",
             }), 503
 
-        arrived = wait_ev.wait(timeout=ack_timeout_sec)
-        ack_data = state.pop_sos_ack(req_id)
-        if not arrived or not ack_data:
-            state.broadcast_ws({"type": "sos_update", "payload": {"request_id": req_id, "sos_status": "Failed"}})
+        if not wait_ev.wait(timeout=5.0):
+            state.pop_sos_ack(req_id)
             return jsonify({
                 "request_id": req_id,
                 "status": "timeout",
-                "sos_status": "Failed",
-                "da16600_received": True,
-                "ra6e2_received": False,
-                "error": f"Timed out after {ack_timeout_sec:.1f}s waiting for RA6E2 SOS acknowledgement.",
+                "error": "Timed out waiting for RA6E2 SOS acknowledgement.",
             }), 504
 
-        state.broadcast_ws({"type": "sos_update", "payload": {"request_id": req_id, "sos_status": "Acknowledged"}})
-        state.emit_log(f"SOS ACK received from RA6E2: {req_id} ({canonical_type})")
-        return jsonify({
-            "request_id": req_id,
-            "status": "received",
-            "sos_status": "Acknowledged",
-            "device": "RA6E2",
-            "message_type": ack_data.get("message_type_label", canonical_type),
-            "da16600_received": True,
-            "ra6e2_received": True,
-        })
+        ack = state.pop_sos_ack(req_id)
+        return jsonify({"request_id": req_id, "status": "received", "device": "RA6E2", "ack": ack})
 
-    @app.route("/api/flight/command", methods=["POST", "OPTIONS"])
-    def api_flight_command():
-        if request.method == "OPTIONS":
-            return ("", 204)
-        if not check_token():
-            return jsonify({"error": "Unauthorized"}), 401
+    @app.route("/api/motor/test", methods=["POST"])
+    def api_motor_test():
+        body = request.get_json(silent=True) or {}
+        if body.get("bench_enabled") is not True or body.get("props_removed_ack") is not True:
+            return jsonify({"error": "Explicit bench test enable and Propellers Removed confirmation required"}), 400
+        motor_id = str(body.get("motor_id") or "").upper()
+        if motor_id not in MOTOR_CMD_MAP:
+            return jsonify({"error": "Invalid motor_id; expected M1..M4 or STOP"}), 400
 
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            return jsonify({"error": "JSON object required"}), 400
+        cmd = MOTOR_CMD_MAP[motor_id]
+        if not state.send_command_to_ra6e2(cmd):
+            return jsonify({"error": "RA6E2 not connected via Serial or TCP 5000"}), 503
+        state.ingest_line("ESC_BENCH", f"[MOTOR] Dispatched {cmd} to RA6E2")
+        return jsonify({"status": "dispatched", "command": cmd})
 
-        cmd_id = str(body.get("command_id") or "").strip()
-        cmd = str(body.get("command") or "").strip().upper()
-        dev_id = str(body.get("device_id") or request.headers.get("X-Device-Id") or "").strip()
-        seq = body.get("sequence_number", 0)
-
-        if not cmd_id or cmd not in ALLOWED_FLIGHT_COMMANDS:
-            return jsonify({"status": "REJECTED", "reason": "INVALID_COMMAND"}), 400
-
-        if cmd != "EMERGENCY_STOP":
-            if not dev_id or not state.touch_ownership_if_owner(dev_id):
-                return jsonify({
-                    "message_type": "COMMAND_ACK",
-                    "command_id": cmd_id,
-                    "status": "REJECTED",
-                    "reason": "NO_CONTROL_OWNERSHIP",
-                    "control_ownership": state.get_ownership_snapshot(),
-                }), 403
-
-        wire_cmd = {
-            "message_type": "FLIGHT_COMMAND",
-            "command_id": cmd_id,
-            "command": cmd,
-            "source": str(body.get("source") or "LAPTOP"),
-            "sequence_number": int(seq) if isinstance(seq, int) else 0,
-        }
-
-        wait_ev = state.register_cmd_waiter(cmd_id)
-        if not state.send_json_line_to_ra6e2(wire_cmd):
-            state.pop_cmd_ack(cmd_id)
-            return jsonify({
-                "message_type": "COMMAND_ACK",
-                "command_id": cmd_id,
-                "status": "REJECTED",
-                "controller_status": "OFFLINE",
-                "reason": "RA6E2_TCP_DISCONNECTED",
-            }), 503
-
-        arrived = wait_ev.wait(timeout=ack_timeout_sec)
-        ack_data = state.pop_cmd_ack(cmd_id)
-        if not arrived or not ack_data:
-            return jsonify({
-                "message_type": "COMMAND_ACK",
-                "command_id": cmd_id,
-                "status": "TIMED_OUT",
-                "controller_status": "UNKNOWN",
-                "reason": "RA6E2_ACK_TIMEOUT",
-            }), 504
-
-        state.emit_log(f"FLIGHT ACK [{cmd_id} {cmd}] -> {ack_data.get('status')} ({ack_data.get('reason', 'OK')})")
-        return jsonify(ack_data), (200 if ack_data.get("status") in ("ACCEPTED", "EXECUTED") else 422)
+    @app.route("/api/motor/estop", methods=["POST"])
+    def api_motor_estop():
+        sent = state.send_command_to_ra6e2("EMERGENCY_STOP")
+        state.ingest_line("ESC_BENCH", "[MOTOR] EMERGENCY_STOP triggered from Command Center")
+        return jsonify({"status": "estop_sent" if sent else "estop_logged_offline", "sent_to_hw": sent})
 
     return app
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="UAV SOS Digital Twin Flask + WebSocket + TCP Server")
-    parser.add_argument("--http-host", default="0.0.0.0", help="HTTP/WS bind host (default: 0.0.0.0)")
-    parser.add_argument("--http-port", type=int, default=8080, help="HTTP/WS port (default: 8080)")
-    parser.add_argument("--hw-host", default="0.0.0.0", help="Hardware TCP bind host (default: 0.0.0.0)")
-    parser.add_argument("--hw-port", type=int, default=5000, help="Hardware TCP port (default: 5000)")
-    parser.add_argument("--ack-timeout", type=float, default=5.0, help="RA6E2 ACK timeout seconds (default: 5.0)")
+    parser = argparse.ArgumentParser(description="RESQ-UAV VLSI 2027 Command Center Backend")
+    parser.add_argument("--http-host", default="0.0.0.0", help="HTTP/WS bind host")
+    parser.add_argument("--http-port", type=int, default=8080, help="HTTP/WS port")
+    parser.add_argument("--hw-host", default="0.0.0.0", help="TCP 5000 bind host")
+    parser.add_argument("--hw-port", type=int, default=5000, help="TCP 5000 port")
+    parser.add_argument("--serial-port", default="", help="Optional RA6E2 COM port to open at startup")
+    parser.add_argument("--serial-baud", type=int, default=115200, help="Serial baud rate")
+    parser.add_argument("--log-file", default="", help="Optional debug log file to tail at startup")
     args = parser.parse_args()
 
-    api_token = os.environ.get("UAV_API_TOKEN", "").strip()
-    cors_origin = os.environ.get("UAV_CORS_ORIGIN", "*").strip() or "*"
+    state = CommandCenterState()
+    threading.Thread(target=run_tcp_server, args=(args.hw_host, args.hw_port, state), daemon=True).start()
 
-    state = GcsBridgeState()
-    hw_thread = threading.Thread(
-        target=run_hardware_tcp_server,
-        args=(args.hw_host, args.hw_port, state),
-        daemon=True,
-    )
-    hw_thread.start()
+    if args.serial_port:
+        try:
+            state.open_serial_port(args.serial_port, args.serial_baud, "ra6e2")
+        except Exception as exc:
+            print(f"[SERIAL WARN] Could not open {args.serial_port}: {exc}", flush=True)
 
-    app = create_app(state, cors_origin, api_token, args.ack_timeout)
-    print(f"[FLASK + WS] Serving GCS on http://{args.http_host}:{args.http_port} (Auth={'ENABLED' if api_token else 'OPEN LAN'})")
+    if args.log_file:
+        try:
+            state.attach_log_file(args.log_file)
+        except Exception as exc:
+            print(f"[LOG FILE WARN] Could not tail {args.log_file}: {exc}", flush=True)
+
+    app = create_app(state)
+    print(f"[COMMAND CENTER] Serving on http://{args.http_host}:{args.http_port}", flush=True)
     httpd = make_server(args.http_host, args.http_port, app, threaded=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\n[GCS SERVER] Stopped.")
         httpd.shutdown()
 
 

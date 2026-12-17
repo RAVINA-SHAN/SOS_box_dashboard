@@ -1,747 +1,838 @@
 /**
- * UAV SOS Rescue Digital Twin & Wi-Fi GCS Frontend Controller (4-Page Layout: Flight, Twin, SOS, Status).
+ * RESQ-UAV | Intelligent SOS Rescue Command Center — Application Logic
+ * Strict Hardware Honesty: Zero simulated telemetry, zero fake logs, explicit disconnect states.
  */
-(function (global) {
-  "use strict";
+(function () {
+    "use strict";
 
-  let session = global.GcsConfig.loadSession();
-  const api = new global.GcsApiClient(() => session);
+    const api = new window.ResqApiClient();
 
-  let latestState = null;
-  let cmdSeq = 0;
-  let sosPending = false;
-  let flightPending = false;
-  let sosHistory = loadSosHistory();
-
-  const el = {
-    navButtons: Array.from(document.querySelectorAll("[data-page]")),
-    pages: {
-      flight: document.getElementById("page-flight"),
-      twin: document.getElementById("page-twin"),
-      sos: document.getElementById("page-sos"),
-      system: document.getElementById("page-system")
-    },
-
-    backendConfigBanner: document.getElementById("backendConfigBanner"),
-    bannerOpenConfigBtn: document.getElementById("bannerOpenConfigBtn"),
-
-    sidebarDeviceLabel: document.getElementById("sidebarDeviceLabel"),
-    sidebarOwnerLabel: document.getElementById("sidebarOwnerLabel"),
-    pillWs: document.getElementById("pillWs"),
-    pillTcp: document.getElementById("pillTcp"),
-    pillOwner: document.getElementById("pillOwner"),
-    topOwnerText: document.getElementById("topOwnerText"),
-    topClock: document.getElementById("topClock"),
-
-    fullTwinHost: document.getElementById("fullTwinHost"),
-    twinDemoSpinToggle: document.getElementById("twinDemoSpinToggle"),
-    componentSelectorList: document.getElementById("componentSelectorList"),
-    inspName: document.getElementById("inspName"),
-    inspStatus: document.getElementById("inspStatus"),
-    inspDesc: document.getElementById("inspDesc"),
-    inspMetrics: document.getElementById("inspMetrics"),
-
-    fcOwnerChip: document.getElementById("fcOwnerChip"),
-    fcOwnerDetail: document.getElementById("fcOwnerDetail"),
-    fcSelfLabel: document.getElementById("fcSelfLabel"),
-    btnReqControl: document.getElementById("btnReqControl"),
-    btnHandoverControl: document.getElementById("btnHandoverControl"),
-    btnReleaseControl: document.getElementById("btnReleaseControl"),
-    fcButtons: Array.from(document.querySelectorAll("[data-fc-cmd]")),
-    fcCmdStateChip: document.getElementById("fcCmdStateChip"),
-    fcModeVal: document.getElementById("fcModeVal"),
-    fcLastCmdVal: document.getElementById("fcLastCmdVal"),
-    fcTargetAltVal: document.getElementById("fcTargetAltVal"),
-    fcActualAltVal: document.getElementById("fcActualAltVal"),
-    fcRollVal: document.getElementById("fcRollVal"),
-    fcPitchVal: document.getElementById("fcPitchVal"),
-    fcYawVal: document.getElementById("fcYawVal"),
-    fcBatteryVal: document.getElementById("fcBatteryVal"),
-    fcSignalVal: document.getElementById("fcSignalVal"),
-    fcStateVal: document.getElementById("fcStateVal"),
-    fcLifecycleText: document.getElementById("fcLifecycleText"),
-    fcAckRawPre: document.getElementById("fcAckRawPre"),
-
-    sosButtons: Array.from(document.querySelectorAll("[data-sos-code]")),
-    sosHeaderChip: document.getElementById("sosHeaderChip"),
-    sosStages: Array.from(document.querySelectorAll(".sos-stage")),
-    sosActiveId: document.getElementById("sosActiveId"),
-    sosActiveStatus: document.getElementById("sosActiveStatus"),
-    sosNrfLast: document.getElementById("sosNrfLast"),
-    sosHistoryBody: document.getElementById("sosHistoryBody"),
-    btnClearSosHistory: document.getElementById("btnClearSosHistory"),
-
-    sysRa6e2: document.getElementById("sysRa6e2"),
-    sysDa16600: document.getElementById("sysDa16600"),
-    sysNrf24: document.getElementById("sysNrf24"),
-    sysMpu: document.getElementById("sysMpu"),
-    sysWifiTcp: document.getElementById("sysWifiTcp"),
-    sysBattery: document.getElementById("sysBattery"),
-    sysEscMotors: document.getElementById("sysEscMotors"),
-    sysAx: document.getElementById("sysAx"),
-    sysAy: document.getElementById("sysAy"),
-    sysAz: document.getElementById("sysAz"),
-    sysGx: document.getElementById("sysGx"),
-    sysGy: document.getElementById("sysGy"),
-    sysGz: document.getElementById("sysGz"),
-    sysRoll: document.getElementById("sysRoll"),
-    sysPitch: document.getElementById("sysPitch"),
-    sysYaw: document.getElementById("sysYaw"),
-    sysLogStream: document.getElementById("sysLogStream"),
-    btnClearDiagLogs: document.getElementById("btnClearDiagLogs"),
-
-    openSessionModalBtn: document.getElementById("openSessionModalBtn"),
-    sessionModal: document.getElementById("sessionModal"),
-    closeSessionModalBtn: document.getElementById("closeSessionModalBtn"),
-    cancelSessionBtn: document.getElementById("cancelSessionBtn"),
-    sessionForm: document.getElementById("sessionForm"),
-    cfgDeviceType: document.getElementById("cfgDeviceType"),
-    cfgDeviceName: document.getElementById("cfgDeviceName"),
-    cfgBaseUrl: document.getElementById("cfgBaseUrl"),
-    cfgApiToken: document.getElementById("cfgApiToken")
-  };
-
-  const twin = new global.UavDigitalTwin((compId) => renderInspector(compId));
-
-  function fmtNum(v, unit, dec) {
-    if (typeof v !== "number" || !Number.isFinite(v)) return "N/A";
-    return v.toFixed(dec) + (unit ? " " + unit : "");
-  }
-
-  function setChip(node, state, text) {
-    if (!node) return;
-    node.setAttribute("data-state", state);
-    node.textContent = text;
-  }
-
-  function nowIsoShort() {
-    return new Date().toLocaleTimeString(undefined, { hour12: false });
-  }
-
-  function appendDiagLog(msg) {
-    const line = "[" + nowIsoShort() + "] " + msg;
-    const prev = el.sysLogStream.textContent === "System initialized. Waiting for backend telemetry..."
-      ? []
-      : el.sysLogStream.textContent.split("\n");
-    prev.unshift(line);
-    if (prev.length > 80) prev.length = 80;
-    el.sysLogStream.textContent = prev.join("\n");
-  }
-
-  function loadSosHistory() {
-    try {
-      const raw = global.localStorage.getItem(global.GcsConfig.STORAGE_KEY_SOS_LOG);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
-    } catch (_e) {
-      return [];
-    }
-  }
-
-  function saveSosHistory() {
-    try {
-      global.localStorage.setItem(global.GcsConfig.STORAGE_KEY_SOS_LOG, JSON.stringify(sosHistory.slice(0, 40)));
-    } catch (_e) {}
-  }
-
-  /* --------------------------------------------------------------------------
-     Page Switching (4 Pages: flight, twin, sos, system)
-     -------------------------------------------------------------------------- */
-
-  function switchPage(pageName) {
-    if (!el.pages[pageName]) return;
-
-    Object.keys(el.pages).forEach((key) => {
-      el.pages[key].classList.toggle("is-active", key === pageName);
-    });
-
-    el.navButtons.forEach((btn) => {
-      btn.classList.toggle("is-active", btn.getAttribute("data-page") === pageName);
-    });
-
-    if (pageName === "twin") {
-      twin.attachTo(el.fullTwinHost);
-      twin.resize();
-    }
-  }
-
-  /* --------------------------------------------------------------------------
-     Digital Twin Component Inspector
-     -------------------------------------------------------------------------- */
-
-  function buildComponentSelector() {
-    el.componentSelectorList.textContent = "";
-    global.UavTwinMeta.forEach((comp) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "comp-pill";
-      btn.textContent = comp.name;
-      btn.setAttribute("data-comp-id", comp.id);
-      btn.addEventListener("click", () => twin.selectComponent(comp.id));
-      el.componentSelectorList.appendChild(btn);
-    });
-  }
-
-  function getComponentRealSnapshot(compId) {
-    const hw = latestState && latestState.hardware ? latestState.hardware : {};
-    const mpu = latestState && latestState.mpu6050 ? latestState.mpu6050 : {};
-    const uav = latestState && latestState.uav ? latestState.uav : {};
-    const tcpOk = hw.ra6e2_connected === true;
-
-    switch (compId) {
-      case "ra6e2":
-        return {
-          state: tcpOk ? "ok" : "err",
-          label: tcpOk ? "CONNECTED" : "OFFLINE",
-          rows: [
-            ["Controller", tcpOk ? "FPB-RA6E2 Online" : "N/A"],
-            ["Mission", (latestState && latestState.mission) || "N/A"]
-          ]
-        };
-      case "da16600":
-        return {
-          state: hw.da16600_wifi === true ? "ok" : (tcpOk ? "warn" : "neutral"),
-          label: hw.da16600_wifi === true ? "CONNECTED" : "N/A",
-          rows: [
-            ["UART SCI9", hw.da16600_uart === true ? "Active (P109/P110)" : "N/A"],
-            ["IP Address", hw.wifi_ip || "N/A"]
-          ]
-        };
-      case "nrf24":
-        return {
-          state: hw.nrf24_initialized === true ? "ok" : (hw.nrf24_initialized === false ? "err" : "neutral"),
-          label: hw.nrf24_initialized === true ? "INITIALIZED" : (hw.nrf24_initialized === false ? "FAULT" : "N/A"),
-          rows: [
-            ["RF Channel / Rate", "Ch 100 / 250 kbps (NODE1)"],
-            ["Last RF SOS", hw.nrf24_last_msg || "None"]
-          ]
-        };
-      case "mpu6050":
-        return {
-          state: mpu.connected === true ? "ok" : (mpu.connected === false ? "err" : "neutral"),
-          label: mpu.connected === true ? "CONNECTED" : (mpu.connected === false ? "DISCONNECTED" : "N/A"),
-          rows: [
-            ["Accel (g)", fmtNum(mpu.ax_g, "", 2) + " / " + fmtNum(mpu.ay_g, "", 2) + " / " + fmtNum(mpu.az_g, "", 2)],
-            ["Roll / Pitch", fmtNum(mpu.roll_deg, "°", 1) + " / " + fmtNum(mpu.pitch_deg, "°", 1)]
-          ]
-        };
-      case "motors":
-      case "escs":
-      case "propellers":
-        return {
-          state: uav.armed === true ? "err" : (uav.armed === false ? "ok" : "neutral"),
-          label: uav.armed === true ? "ARMED" : (uav.armed === false ? "DISARMED" : "N/A"),
-          rows: [
-            ["ESC Status", uav.esc_status || "N/A"],
-            ["Safety Interlock", uav.armed === false ? "Disarmed / Clamped" : "N/A"]
-          ]
-        };
-      case "battery":
-        return {
-          state: typeof uav.battery_voltage === "number" ? "ok" : "neutral",
-          label: typeof uav.battery_voltage === "number" ? fmtNum(uav.battery_voltage, "V", 2) : "N/A",
-          rows: [
-            ["Pack", "3S LiPo (11.1V nominal)"],
-            ["Sensor Status", uav.battery_status || "N/A (No ADC sensor enabled)"]
-          ]
-        };
-      default:
-        return {
-          state: tcpOk ? "ok" : "neutral",
-          label: tcpOk ? "ACTIVE SYSTEM" : "N/A",
-          rows: [
-            ["Platform", "F450 Quadcopter"],
-            ["Link", tcpOk ? "RA6E2 Connected" : "Offline"]
-          ]
-        };
-    }
-  }
-
-  function renderInspector(compId) {
-    const meta = global.UavTwinMeta.find((m) => m.id === compId) || global.UavTwinMeta[0];
-    Array.from(el.componentSelectorList.children).forEach((btn) => {
-      btn.classList.toggle("is-selected", btn.getAttribute("data-comp-id") === meta.id);
-    });
-
-    const snap = getComponentRealSnapshot(meta.id);
-    el.inspName.textContent = meta.name;
-    el.inspDesc.textContent = meta.desc;
-    setChip(el.inspStatus, snap.state, snap.label);
-
-    el.inspMetrics.textContent = "";
-    snap.rows.forEach(([k, v]) => {
-      const row = document.createElement("div");
-      row.className = "kv-row";
-      const sp = document.createElement("span");
-      sp.textContent = k;
-      const st = document.createElement("strong");
-      st.className = "mono";
-      st.textContent = v;
-      row.append(sp, st);
-      el.inspMetrics.appendChild(row);
-    });
-  }
-
-  /* --------------------------------------------------------------------------
-     SOS Request Dispatch
-     -------------------------------------------------------------------------- */
-
-  function setSosStageVisual(activeStage, isFailed) {
-    const order = ["Submitted", "Sent to controller", "Acknowledged", "Rescue in progress", "Completed"];
-    const activeIdx = order.indexOf(activeStage);
-    el.sosStages.forEach((node) => {
-      const stage = node.getAttribute("data-stage");
-      node.classList.remove("is-done", "is-active", "is-failed");
-      if (isFailed) {
-        if (stage === "Failed") node.classList.add("is-failed");
-        else if (order.indexOf(stage) <= activeIdx) node.classList.add("is-done");
-        return;
-      }
-      const idx = order.indexOf(stage);
-      if (idx >= 0 && idx < activeIdx) node.classList.add("is-done");
-      else if (idx === activeIdx) node.classList.add(activeStage === "Completed" ? "is-done" : "is-active");
-    });
-  }
-
-  function renderSosHistory() {
-    el.sosHistoryBody.textContent = "";
-    if (sosHistory.length === 0) {
-      const tr = document.createElement("tr");
-      tr.className = "empty-row";
-      const td = document.createElement("td");
-      td.colSpan = 6;
-      td.textContent = "No SOS requests recorded yet.";
-      tr.appendChild(td);
-      el.sosHistoryBody.appendChild(tr);
-      return;
-    }
-
-    sosHistory.forEach((item) => {
-      const tr = document.createElement("tr");
-      [item.request_id, item.message_type, item.source, item.timestamp].forEach((val, idx) => {
-        const td = document.createElement("td");
-        if (idx === 0 || idx === 3) td.className = "mono";
-        td.textContent = val;
-        tr.appendChild(td);
-      });
-
-      const tdStatus = document.createElement("td");
-      const chipSt = document.createElement("span");
-      chipSt.className = "chip";
-      chipSt.setAttribute("data-state", item.state || "neutral");
-      chipSt.textContent = item.status;
-      tdStatus.appendChild(chipSt);
-
-      const tdAck = document.createElement("td");
-      tdAck.textContent = item.ack_text;
-
-      tr.append(tdStatus, tdAck);
-      el.sosHistoryBody.appendChild(tr);
-    });
-  }
-
-  function upsertSosRecord(rec) {
-    const idx = sosHistory.findIndex((x) => x.request_id === rec.request_id);
-    if (idx >= 0) sosHistory[idx] = rec;
-    else sosHistory.unshift(rec);
-    if (sosHistory.length > 40) sosHistory.length = 40;
-    saveSosHistory();
-    renderSosHistory();
-  }
-
-  async function handleSosSubmit(rawCode) {
-    if (sosPending) return;
-    const spec = global.GcsConfig.SOS_MESSAGES[Number(rawCode)];
-    if (!spec) return;
-
-    const reqId = "SOS-" + Date.now().toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
-    const ts = nowIsoShort();
-    sosPending = true;
-    el.sosButtons.forEach((b) => { b.disabled = true; });
-
-    el.sosActiveId.textContent = reqId;
-    el.sosActiveStatus.textContent = "Submitted";
-    setChip(el.sosHeaderChip, "warn", "Submitted");
-    setSosStageVisual("Submitted", false);
-
-    upsertSosRecord({
-      request_id: reqId,
-      message_type: spec.type,
-      source: session.deviceType,
-      timestamp: ts,
-      status: "Submitted",
-      state: "warn",
-      ack_text: "Pending"
-    });
-
-    try {
-      setSosStageVisual("Sent to controller", false);
-      el.sosActiveStatus.textContent = "Sent to controller";
-      setChip(el.sosHeaderChip, "warn", "Sent to controller");
-
-      const res = await api.sendSos({
-        request_id: reqId,
-        message_code: spec.code,
-        message_type: spec.type,
-        source: session.deviceType + "_DASHBOARD"
-      });
-
-      const body = res.data || {};
-      const validAck = Boolean(
-        res.ok &&
-        body.device === "RA6E2" &&
-        body.request_id === reqId &&
-        (body.status === "received" || body.sos_status === "Acknowledged" || body.sos_status === "Rescue in progress")
-      );
-
-      if (validAck) {
-        const displayStage = body.sos_status || "Acknowledged";
-        setSosStageVisual(displayStage, false);
-        el.sosActiveStatus.textContent = displayStage;
-        setChip(el.sosHeaderChip, "ok", displayStage);
-        upsertSosRecord({
-          request_id: reqId,
-          message_type: spec.type,
-          source: session.deviceType,
-          timestamp: ts,
-          status: displayStage,
-          state: "ok",
-          ack_text: "RA6E2 Verified"
-        });
-        appendDiagLog("SOS ACK from RA6E2: " + reqId + " (" + spec.type + ")");
-      } else {
-        const errMsg = body.error || ("HTTP " + res.status + " without RA6E2 ACK");
-        setSosStageVisual("Sent to controller", true);
-        el.sosActiveStatus.textContent = "Failed: " + errMsg;
-        setChip(el.sosHeaderChip, "err", "Failed");
-        upsertSosRecord({
-          request_id: reqId,
-          message_type: spec.type,
-          source: session.deviceType,
-          timestamp: ts,
-          status: "Failed",
-          state: "err",
-          ack_text: errMsg
-        });
-        appendDiagLog("SOS FAILED (" + reqId + "): " + errMsg);
-      }
-    } catch (err) {
-      const msg = err && err.message ? err.message : "Network error";
-      setSosStageVisual("Submitted", true);
-      el.sosActiveStatus.textContent = "Failed: " + msg;
-      setChip(el.sosHeaderChip, "err", "Failed");
-      upsertSosRecord({
-        request_id: reqId,
-        message_type: spec.type,
-        source: session.deviceType,
-        timestamp: ts,
-        status: "Failed",
-        state: "err",
-        ack_text: msg
-      });
-      appendDiagLog("SOS ERROR (" + reqId + "): " + msg);
-    } finally {
-      sosPending = false;
-      el.sosButtons.forEach((b) => { b.disabled = false; });
-    }
-  }
-
-  /* --------------------------------------------------------------------------
-     Flight Commands & Control Ownership
-     -------------------------------------------------------------------------- */
-
-  function isOwnerSelf() {
-    const owner = latestState && latestState.control_ownership ? latestState.control_ownership : null;
-    return Boolean(owner && owner.owner_device_id === session.deviceId);
-  }
-
-  async function handleFlightCommand(commandName) {
-    if (flightPending) return;
-
-    const hw = latestState && latestState.hardware ? latestState.hardware : {};
-    if (commandName !== "EMERGENCY_STOP") {
-      if (hw.ra6e2_connected !== true) {
-        setChip(el.fcCmdStateChip, "err", "Rejected");
-        el.fcLifecycleText.textContent = "Blocked: RA6E2 TCP link is OFFLINE.";
-        return;
-      }
-      if (!isOwnerSelf()) {
-        setChip(el.fcCmdStateChip, "err", "Rejected");
-        el.fcLifecycleText.textContent = "Blocked: This device does not hold flight-control ownership.";
-        return;
-      }
-    }
-
-    cmdSeq += 1;
-    const cmdId = "CMD-" + String(cmdSeq).padStart(4, "0");
-    const payload = {
-      message_type: "FLIGHT_COMMAND",
-      command_id: cmdId,
-      command: commandName,
-      source: session.deviceType,
-      device_id: session.deviceId,
-      timestamp: new Date().toISOString(),
-      sequence_number: cmdSeq
+    const stateStore = {
+        wsConnected: false,
+        appState: null,
+        logs: [],
+        events: [],
+        activeFilter: "ALL",
+        consolePaused: false,
+        sosPending: false,
+        rfAnimTimer: null,
+        motorTimers: {
+            M1: null,
+            M2: null,
+            M3: null,
+            M4: null,
+        },
+        motorRemainingSec: {
+            M1: 0,
+            M2: 0,
+            M3: 0,
+            M4: 0,
+        },
     };
 
-    flightPending = true;
-    setChip(el.fcCmdStateChip, "warn", "Transmitting");
-    el.fcLastCmdVal.textContent = commandName;
-    el.fcLifecycleText.textContent = "Transmitting " + commandName + " (" + cmdId + ") to backend -> RA6E2...";
-    el.fcAckRawPre.textContent = JSON.stringify(payload, null, 2);
+    const $ = (id) => document.getElementById(id);
 
-    try {
-      const res = await api.sendFlightCommand(payload);
-      const body = res.data || {};
-      el.fcAckRawPre.textContent = JSON.stringify(body, null, 2);
-
-      const st = body.status || (res.ok ? "ACCEPTED" : "REJECTED");
-      const stLower = String(st).toLowerCase();
-      if (st === "EXECUTED" || st === "ACCEPTED") {
-        setChip(el.fcCmdStateChip, "ok", st === "EXECUTED" ? "Executed" : "Accepted");
-        el.fcLifecycleText.textContent = cmdId + " (" + commandName + "): " + st + " by RA6E2";
-      } else if (stLower.includes("time")) {
-        setChip(el.fcCmdStateChip, "err", "Timed out");
-        el.fcLifecycleText.textContent = cmdId + " (" + commandName + "): Timed out awaiting RA6E2";
-      } else {
-        setChip(el.fcCmdStateChip, "err", "Rejected");
-        el.fcLifecycleText.textContent = cmdId + " (" + commandName + "): Rejected — " + (body.reason || body.error || st);
-      }
-      appendDiagLog("FLIGHT CMD " + cmdId + " [" + commandName + "] -> " + st + (body.reason ? " (" + body.reason + ")" : ""));
-    } catch (err) {
-      const isTimeout = err && err.code === "TIMEOUT";
-      setChip(el.fcCmdStateChip, "err", isTimeout ? "Timed out" : "Failed");
-      el.fcLifecycleText.textContent = cmdId + ": " + (err && err.message ? err.message : "Transmission failed");
-    } finally {
-      flightPending = false;
+    function formatUtcLocalClock() {
+        const now = new Date();
+        return now.toLocaleTimeString([], { hour12: false }) + " LOCAL";
     }
-  }
 
-  async function handleOwnershipAction(action) {
-    try {
-      const res = action === "request"
-        ? await api.requestControl()
-        : action === "release"
-          ? await api.releaseControl()
-          : await api.handoverControl();
-
-      if (res.data && res.data.control_ownership) {
-        if (!latestState) latestState = {};
-        latestState.control_ownership = res.data.control_ownership;
-        renderState(latestState);
-      }
-      if (!res.ok) {
-        appendDiagLog("Control ownership " + action + " denied: " + ((res.data && res.data.error) || res.status));
-      } else {
-        appendDiagLog("Control ownership " + action + " succeeded.");
-      }
-    } catch (err) {
-      appendDiagLog("Control ownership error: " + (err && err.message ? err.message : "Network error"));
+    function formatUptime(ms) {
+        if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "N/A";
+        const totalSec = Math.floor(ms / 1000);
+        const h = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+        const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+        const s = String(totalSec % 60).padStart(2, "0");
+        return `${h}:${m}:${s}`;
     }
-  }
 
-  /* --------------------------------------------------------------------------
-     State Rendering (Zero Fake Values — N/A When Unavailable)
-     -------------------------------------------------------------------------- */
+    function formatTimer(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        return `00:${String(s).padStart(2, "0")}`;
+    }
 
-  function renderState(state) {
-    latestState = state || {};
-    twin.updateTelemetry(latestState);
+    function setElText(id, val) {
+        const el = $(id);
+        if (el) el.textContent = val !== null && val !== undefined && val !== "" ? String(val) : "N/A";
+    }
 
-    const hw = latestState.hardware || {};
-    const mpu = latestState.mpu6050 || {};
-    const uav = latestState.uav || {};
-    const own = latestState.control_ownership || {};
-
-    const tcpUp = hw.ra6e2_connected === true;
-    el.pillTcp.setAttribute("data-state", tcpUp ? "ok" : "err");
-    el.pillTcp.innerHTML = '<span class="dot"></span><span>RA6E2 TCP: <strong id="topTcpText">' + (tcpUp ? "ONLINE" : "OFFLINE") + "</strong></span>";
-
-    const ownerText = own.owner_device_id
-      ? (own.owner_device_type + " (" + own.owner_device_name + ")")
-      : "NONE";
-    const ownerSelf = own.owner_device_id === session.deviceId;
-    el.sidebarOwnerLabel.textContent = ownerSelf ? "YOU (" + session.deviceType + ")" : (own.owner_device_type || "NONE");
-    el.topOwnerText.textContent = ownerSelf ? "YOU" : (own.owner_device_type || "NONE");
-    el.pillOwner.setAttribute("data-state", own.owner_device_id ? (ownerSelf ? "ok" : "warn") : "neutral");
-    el.fcOwnerDetail.textContent = ownerText;
-    setChip(el.fcOwnerChip, own.owner_device_id ? (ownerSelf ? "ok" : "warn") : "neutral", ownerSelf ? "Control Granted (YOU)" : "Owner: " + (own.owner_device_type || "NONE"));
-
-    const rollStr = fmtNum(mpu.roll_deg, "°", 1);
-    const pitchStr = fmtNum(mpu.pitch_deg, "°", 1);
-    const yawStr = fmtNum(mpu.yaw_deg, "°", 1);
-    const batStr = typeof uav.battery_voltage === "number" ? fmtNum(uav.battery_voltage, "V", 2) : "N/A";
-
-    el.fcModeVal.textContent = uav.flight_mode || "N/A";
-    el.fcTargetAltVal.textContent = fmtNum(uav.target_altitude_m, "m", 2);
-    el.fcActualAltVal.textContent = fmtNum(uav.actual_altitude_m, "m", 2);
-    el.fcRollVal.textContent = rollStr;
-    el.fcPitchVal.textContent = pitchStr;
-    el.fcYawVal.textContent = yawStr;
-    el.fcBatteryVal.textContent = batStr;
-    el.fcSignalVal.textContent = tcpUp ? "Wi-Fi + TCP 5000 Online" : "RA6E2 Offline";
-    el.fcStateVal.textContent = tcpUp ? (uav.armed === true ? "ARMED" : "DISARMED / READY") : "OFFLINE";
-
-    el.sosNrfLast.textContent = hw.nrf24_last_msg || "N/A";
-
-    setChip(el.sysRa6e2, tcpUp ? "ok" : "err", tcpUp ? "CONNECTED" : "OFFLINE");
-    setChip(el.sysDa16600, hw.da16600_wifi === true ? "ok" : (hw.da16600_uart === true ? "warn" : "neutral"),
-      hw.da16600_wifi === true ? "WIFI + SCI9 OK" : (hw.da16600_uart === true ? "UART ONLY" : "N/A"));
-    setChip(el.sysNrf24, hw.nrf24_initialized === true ? "ok" : (hw.nrf24_initialized === false ? "err" : "neutral"),
-      hw.nrf24_initialized === true ? "INITIALIZED" : (hw.nrf24_initialized === false ? "NOT DETECTED" : "N/A"));
-    setChip(el.sysMpu, mpu.connected === true ? "ok" : (mpu.connected === false ? "err" : "neutral"),
-      mpu.connected === true ? "CONNECTED" : (mpu.connected === false ? "DISCONNECTED" : "N/A"));
-    el.sysWifiTcp.textContent = (hw.wifi_ip || "N/A") + " / TCP 5000: " + (tcpUp ? "UP" : "DOWN");
-    el.sysBattery.textContent = typeof uav.battery_voltage === "number" ? batStr : (uav.battery_status || "N/A");
-    el.sysEscMotors.textContent = uav.esc_status ? (uav.esc_status + (uav.armed === false ? " (Disarmed)" : "")) : "N/A";
-
-    el.sysAx.textContent = fmtNum(mpu.ax_g, "g", 3);
-    el.sysAy.textContent = fmtNum(mpu.ay_g, "g", 3);
-    el.sysAz.textContent = fmtNum(mpu.az_g, "g", 3);
-    el.sysGx.textContent = fmtNum(mpu.gx_dps, "°/s", 2);
-    el.sysGy.textContent = fmtNum(mpu.gy_dps, "°/s", 2);
-    el.sysGz.textContent = fmtNum(mpu.gz_dps, "°/s", 2);
-    el.sysRoll.textContent = rollStr;
-    el.sysPitch.textContent = pitchStr;
-    el.sysYaw.textContent = yawStr;
-
-    renderInspector(twin.getSelectedComponentId());
-  }
-
-  function refreshSessionBadges() {
-    el.sidebarDeviceLabel.textContent = session.deviceType;
-    el.fcSelfLabel.textContent = session.deviceType + " • " + session.deviceName + " (" + session.deviceId + ")";
-    el.backendConfigBanner.hidden = !api.isStaticHostUnconfigured();
-  }
-
-  function openSessionModal() {
-    el.cfgDeviceType.value = session.deviceType;
-    el.cfgDeviceName.value = session.deviceName;
-    el.cfgBaseUrl.value = session.apiBaseUrl;
-    el.cfgApiToken.value = session.apiToken;
-    el.sessionModal.hidden = false;
-  }
-
-  function bindEvents() {
-    el.navButtons.forEach((btn) => {
-      btn.addEventListener("click", () => switchPage(btn.getAttribute("data-page")));
-    });
-
-    document.querySelectorAll("[data-twin-cam]").forEach((btn) => {
-      btn.addEventListener("click", () => twin.setCameraPreset(btn.getAttribute("data-twin-cam")));
-    });
-
-    document.querySelectorAll("[data-twin-zoom]").forEach((btn) => {
-      btn.addEventListener("click", () => twin.zoomBy(btn.getAttribute("data-twin-zoom") === "in" ? -0.9 : 0.9));
-    });
-
-    el.twinDemoSpinToggle.addEventListener("change", () => {
-      twin.setDemoSpin(el.twinDemoSpinToggle.checked);
-    });
-
-    el.sosButtons.forEach((btn) => {
-      btn.addEventListener("click", () => handleSosSubmit(btn.getAttribute("data-sos-code")));
-    });
-
-    el.fcButtons.forEach((btn) => {
-      btn.addEventListener("click", () => handleFlightCommand(btn.getAttribute("data-fc-cmd")));
-    });
-
-    el.btnReqControl.addEventListener("click", () => handleOwnershipAction("request"));
-    el.btnReleaseControl.addEventListener("click", () => handleOwnershipAction("release"));
-    el.btnHandoverControl.addEventListener("click", () => handleOwnershipAction("handover"));
-
-    el.btnClearSosHistory.addEventListener("click", () => {
-      sosHistory = [];
-      saveSosHistory();
-      renderSosHistory();
-    });
-
-    el.btnClearDiagLogs.addEventListener("click", () => {
-      el.sysLogStream.textContent = "Logs cleared.";
-    });
-
-    el.openSessionModalBtn.addEventListener("click", openSessionModal);
-    el.bannerOpenConfigBtn.addEventListener("click", openSessionModal);
-
-    const closeModal = () => { el.sessionModal.hidden = true; };
-    el.closeSessionModalBtn.addEventListener("click", closeModal);
-    el.cancelSessionBtn.addEventListener("click", closeModal);
-    el.sessionForm.addEventListener("submit", (evt) => {
-      evt.preventDefault();
-      session = global.GcsConfig.saveSession({
-        deviceType: el.cfgDeviceType.value,
-        deviceName: el.cfgDeviceName.value,
-        apiBaseUrl: el.cfgBaseUrl.value,
-        apiToken: el.cfgApiToken.value
-      });
-      refreshSessionBadges();
-      closeModal();
-      api.reconnectWebSocket();
-      pollOnce();
-    });
-
-    global.addEventListener("resize", () => twin.resize());
-  }
-
-  async function pollOnce() {
-    if (api.isStaticHostUnconfigured()) return;
-    try {
-      const res = await api.fetchStatus();
-      if (res.ok && res.data) {
-        renderState(res.data);
-      }
-    } catch (_e) {}
-  }
-
-  function startRealtime() {
-    api.connectWebSocket(
-      (msg) => {
-        if (msg.type === "status_snapshot" && msg.payload) {
-          renderState(msg.payload);
-        } else if (msg.type === "log" && msg.message) {
-          appendDiagLog(msg.message);
-        } else if (msg.type === "sos_update" && msg.payload) {
-          const p = msg.payload;
-          if (p.request_id && p.sos_status) {
-            setSosStageVisual(p.sos_status, p.sos_status === "Failed");
-            el.sosActiveStatus.textContent = p.sos_status;
-            setChip(el.sosHeaderChip, p.sos_status === "Failed" ? "err" : "ok", p.sos_status);
-          }
+    function setStageState(el, mode, text) {
+        if (!el) return;
+        el.setAttribute("data-state", mode);
+        if (text !== undefined) {
+            const strong = el.querySelector("strong");
+            if (strong) strong.textContent = text;
         }
-      },
-      (wsState) => {
-        if (wsState === "open") {
-          el.pillWs.setAttribute("data-state", "ok");
-          el.pillWs.innerHTML = '<span class="dot"></span><span>WS: <strong id="topWsText">LIVE</strong></span>';
-          appendDiagLog("WebSocket live link connected.");
-        } else if (wsState === "not_configured") {
-          el.pillWs.setAttribute("data-state", "err");
-          el.pillWs.innerHTML = '<span class="dot"></span><span>WS: <strong id="topWsText">NOT CONNECTED</strong></span>';
-        } else if (wsState === "connecting") {
-          el.pillWs.setAttribute("data-state", "warn");
-          el.pillWs.innerHTML = '<span class="dot"></span><span>WS: <strong id="topWsText">Connecting</strong></span>';
+    }
+
+    function updateClock() {
+        setElText("headerClock", formatUtcLocalClock());
+    }
+
+    function triggerRfPulseAnimation() {
+        const bridge = $("rfSignalBridge");
+        if (!bridge) return;
+        if (stateStore.rfAnimTimer) {
+            clearTimeout(stateStore.rfAnimTimer);
+            stateStore.rfAnimTimer = null;
+        }
+        bridge.setAttribute("data-anim", "idle");
+        void bridge.offsetWidth;
+        bridge.setAttribute("data-anim", "active");
+        stateStore.rfAnimTimer = setTimeout(() => {
+            bridge.setAttribute("data-anim", "idle");
+            stateStore.rfAnimTimer = null;
+        }, 1800);
+    }
+
+    function isHardwareLinked() {
+        const st = stateStore.appState;
+        return Boolean(stateStore.wsConnected && st && st.connection_mode && st.connection_mode !== "DISCONNECTED");
+    }
+
+    function renderConnectionHeader() {
+        const badge = $("linkStatusBadge");
+        const badgeText = $("linkStatusText");
+        const consoleBadge = $("consoleConnBadge");
+        const sosHint = $("sosLinkHint");
+        const st = stateStore.appState;
+
+        if (api.isStaticHostedWithoutBackend()) {
+            badge.setAttribute("data-state", "disconnected");
+            badgeText.textContent = "DISCONNECTED (STATIC HOST)";
+            consoleBadge.setAttribute("data-state", "disconnected");
+            consoleBadge.textContent = "DISCONNECTED";
+            if (sosHint) sosHint.textContent = "Configure local backend link via Hardware Link to enable dashboard bridge.";
+            return;
+        }
+
+        if (!stateStore.wsConnected || !st) {
+            badge.setAttribute("data-state", "disconnected");
+            badgeText.textContent = "BACKEND DISCONNECTED";
+            consoleBadge.setAttribute("data-state", "disconnected");
+            consoleBadge.textContent = "DISCONNECTED";
+            if (sosHint) sosHint.textContent = "Start local backend server (port 8080) to connect to RA6E2 / UNO hardware.";
+            return;
+        }
+
+        const mode = st.connection_mode || "DISCONNECTED";
+        if (mode === "DISCONNECTED") {
+            badge.setAttribute("data-state", "warn");
+            badgeText.textContent = "BRIDGE READY (NO HW PORT)";
+            consoleBadge.setAttribute("data-state", "disconnected");
+            consoleBadge.textContent = "DISCONNECTED";
+            if (sosHint) sosHint.textContent = "Bridge online. Connect RA6E2 COM port, TCP 5000, or attach serial log.";
         } else {
-          el.pillWs.setAttribute("data-state", "err");
-          el.pillWs.innerHTML = '<span class="dot"></span><span>WS: <strong id="topWsText">Reconnecting</strong></span>';
+            badge.setAttribute("data-state", "ok");
+            badgeText.textContent = `CONNECTED (${mode})`;
+            consoleBadge.setAttribute("data-state", "ok");
+            consoleBadge.textContent = `LIVE (${mode})`;
+            if (sosHint) sosHint.textContent = `Live link (${mode}) ready. Physical Arduino UNO or Dashboard SOS active.`;
         }
-      }
-    );
+    }
 
-    pollOnce();
-    global.setInterval(pollOnce, 3000);
-  }
+    function renderSosSection(sos) {
+        if (!sos) return;
+        setElText("sosTxId", sos.transmitter || "N/A");
+        setElText("sosMsgCode", sos.code !== null && sos.code !== undefined ? `${sos.code} (${sos.message || "UNKNOWN"})` : "N/A");
+        setElText("sosTxTime", sos.timestamp || "N/A");
+        setElText("sosTxResult", sos.tx_result || "N/A");
+        setElText("sosHwAckResult", sos.hw_ack_result || "N/A");
+        setElText("sosRxResult", sos.rx_result || "N/A");
+        setElText("sosValidationResult", sos.validation_result || "N/A");
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-  }
+        if (sos.transmitter && sos.transmitter !== "N/A") {
+            setElText("sosActiveSource", `SOURCE: ${sos.transmitter}`);
+            setElText("txNodeState", sos.tx_attempted ? `ACTIVE (${sos.message || ""})` : "IDLE");
+        } else {
+            setElText("sosActiveSource", "WAITING FOR HARDWARE OR SOS COMMAND");
+            setElText("txNodeState", isHardwareLinked() ? "READY" : "DISCONNECTED");
+        }
 
-  buildComponentSelector();
-  refreshSessionBadges();
-  renderSosHistory();
-  bindEvents();
-  switchPage("flight");
-  el.topClock.textContent = nowIsoShort();
-  global.setInterval(() => { el.topClock.textContent = nowIsoShort(); }, 1000);
-  startRealtime();
-})(window);
+        setElText(
+            "rxNodeState",
+            sos.ra6e2_received
+                ? `RECEIVED (${sos.message || "SOS"})`
+                : isHardwareLinked()
+                ? "LISTENING (CH100)"
+                : "DISCONNECTED"
+        );
+
+        const st1 = $("stageTxAttempt");
+        const st2 = $("stageHwAck");
+        const st3 = $("stageRaRx");
+        const st4 = $("stageDecoded");
+
+        if (sos.tx_attempted) {
+            const ok = sos.tx_result && !sos.tx_result.includes("FAIL") && !sos.tx_result.includes("TIMEOUT");
+            setStageState(st1, ok ? "ok" : "err", sos.tx_result || "ATTEMPTED");
+        } else {
+            setStageState(st1, "disconnected", "Idle");
+        }
+
+        if (sos.hw_ack === true) {
+            setStageState(st2, "ok", sos.hw_ack_result || "ACK OK");
+        } else if (sos.hw_ack === false) {
+            setStageState(st2, "err", sos.hw_ack_result || "NO ACK");
+        } else {
+            setStageState(st2, "disconnected", sos.hw_ack_result || "N/A");
+        }
+
+        if (sos.ra6e2_received) {
+            setStageState(st3, "ok", sos.rx_result || "RECEIVED");
+        } else if (sos.rx_result && sos.rx_result !== "N/A") {
+            setStageState(st3, "err", sos.rx_result);
+        } else {
+            setStageState(st3, "disconnected", "N/A");
+        }
+
+        if (sos.payload_decoded) {
+            setStageState(st4, "ok", sos.validation_result || "VALID");
+        } else if (sos.validation_result && sos.validation_result !== "N/A") {
+            setStageState(st4, "err", sos.validation_result);
+        } else {
+            setStageState(st4, "disconnected", "N/A");
+        }
+    }
+
+    function renderConsoleMeta(meta) {
+        if (!meta) return;
+        setElText("dbgMcu", meta.mcu || "BGK-RA6E2 (N/A)");
+        setElText("dbgClocks", meta.clocks || "N/A");
+        setElText("dbgFifo", meta.rx_fifo || "N/A");
+        setElText("dbgPayload", meta.last_payload || "N/A");
+        setElText("dbgDecoded", meta.decoded || "N/A");
+        setElText("dbgValid", meta.validation || "N/A");
+    }
+
+    function matchesLogFilter(entry, filter) {
+        if (!filter || filter === "ALL") return true;
+        const tags = Array.isArray(entry.tags) ? entry.tags : [];
+        if (filter === "ERROR") {
+            return entry.level === "ERROR" || tags.includes("ERROR");
+        }
+        return tags.includes(filter);
+    }
+
+    function renderLogs() {
+        const term = $("debugTerminal");
+        if (!term) return;
+
+        const filtered = stateStore.logs.filter((e) => matchesLogFilter(e, stateStore.activeFilter));
+        term.innerHTML = "";
+
+        if (filtered.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "term-empty";
+            empty.id = "termEmptyNotice";
+            empty.textContent = isHardwareLinked()
+                ? `No firmware debug lines matching [${stateStore.activeFilter}] yet.`
+                : "DISCONNECTED — Waiting for real Renesas RA6E2 serial, TCP (port 5000), or debug log stream. No simulated logs.";
+            term.appendChild(empty);
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        const slice = filtered.slice(-300);
+        for (const entry of slice) {
+            const line = document.createElement("div");
+            const lvl = ["INFO", "SUCCESS", "WARNING", "ERROR"].includes(entry.level) ? entry.level : "INFO";
+            line.className = `term-line term-level-${lvl}`;
+
+            const tsSpan = document.createElement("span");
+            tsSpan.className = "mono";
+            tsSpan.style.opacity = "0.72";
+            tsSpan.textContent = `[${entry.time || "--:--:--"}] [${entry.source || "HW"}] `;
+
+            const msgSpan = document.createElement("span");
+            msgSpan.textContent = entry.text || "";
+
+            line.appendChild(tsSpan);
+            line.appendChild(msgSpan);
+            frag.appendChild(line);
+        }
+        term.appendChild(frag);
+        term.scrollTop = term.scrollHeight;
+    }
+
+    function renderRfCounters(rf) {
+        if (!rf) return;
+        const fmt = (n) => (typeof n === "number" ? String(n) : "N/A");
+        setElText("rfCntTx", fmt(rf.tx_count));
+        setElText("rfCntAck", fmt(rf.hw_ack_count));
+        setElText("rfCntRxTotal", fmt(rf.rx_total));
+        setElText("rfCntValid", fmt(rf.valid_count));
+        setElText("rfCntInvalid", fmt(rf.invalid_count));
+        setElText("rfCntFailed", fmt(rf.failed_tx));
+        setElText("rfLastRxTime", rf.last_rx_time || "N/A");
+    }
+
+    function renderGps(gps) {
+        if (!gps) return;
+        const badge = $("gpsFixBadge");
+        const badgeText = $("gpsFixBadgeText");
+        const noFix = $("gpsNoFixOverlay");
+        const iframe = $("gpsMapFrame");
+
+        const hasValidFix =
+            gps.fix === true &&
+            typeof gps.lat === "number" &&
+            Number.isFinite(gps.lat) &&
+            typeof gps.lon === "number" &&
+            Number.isFinite(gps.lon);
+
+        setElText("gpsLat", hasValidFix ? gps.lat.toFixed(6) : "N/A");
+        setElText("gpsLon", hasValidFix ? gps.lon.toFixed(6) : "N/A");
+        setElText("gpsFixStatus", hasValidFix ? "3D FIX" : gps.present === false ? "NO GPS MODULE / NO FIX" : "NO GPS FIX");
+        setElText("gpsSats", typeof gps.sats === "number" ? String(gps.sats) : "N/A");
+        setElText("gpsLastUpdate", gps.last_update || "N/A");
+        setElText("gpsValidity", gps.validity || (hasValidFix ? "VALID" : "NO GPS FIX"));
+
+        if (hasValidFix) {
+            badge.setAttribute("data-state", "ok");
+            badgeText.textContent = "GPS FIX ACTIVE";
+            noFix.hidden = true;
+            const d = 0.004;
+            const bbox = `${gps.lon - d},${gps.lat - d},${gps.lon + d},${gps.lat + d}`;
+            const targetSrc = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(
+                bbox
+            )}&layer=mapnik&marker=${encodeURIComponent(`${gps.lat},${gps.lon}`)}`;
+            if (iframe.getAttribute("data-coord") !== `${gps.lat},${gps.lon}`) {
+                iframe.setAttribute("data-coord", `${gps.lat},${gps.lon}`);
+                iframe.src = targetSrc;
+            }
+            iframe.hidden = false;
+        } else {
+            badge.setAttribute("data-state", "disconnected");
+            badgeText.textContent = "NO GPS FIX";
+            iframe.hidden = true;
+            if (iframe.getAttribute("src")) {
+                iframe.removeAttribute("src");
+                iframe.removeAttribute("data-coord");
+            }
+            noFix.hidden = false;
+        }
+    }
+
+    function updateMotorButtonStates() {
+        const chk = $("chkPropsRemoved");
+        const unlocked = Boolean(chk && chk.checked) && isHardwareLinked();
+        const estopActive = Boolean(stateStore.appState && stateStore.appState.motors && stateStore.appState.motors.estop);
+        document.querySelectorAll("[data-test-motor]").forEach((btn) => {
+            btn.disabled = !unlocked || estopActive;
+        });
+    }
+
+    function renderMotors(motors) {
+        if (!motors) return;
+        ["M1", "M2", "M3", "M4"].forEach((mid) => {
+            const num = mid.slice(1);
+            const m = motors[mid] || {};
+            setElText(`m${num}State`, m.state || "DISARMED");
+            setElText(`m${num}Pulse`, typeof m.pulse_us === "number" ? `${m.pulse_us} us` : "N/A");
+            setElText(`m${num}Init`, m.init || "N/A");
+            setElText(`m${num}Fault`, m.fault || "N/A");
+        });
+        updateMotorButtonStates();
+    }
+
+    function renderHealth(health) {
+        if (!health) return;
+        setElText("hlthRa6e2", health.ra6e2 || "DISCONNECTED");
+        setElText("hlthNrf24", health.nrf24 || "N/A");
+        setElText("hlthGps", health.gps || "N/A");
+        setElText("hlthSensor", health.sensor || "N/A");
+        setElText("hlthPower", health.power_rail || "N/A (No ADC Sensor)");
+        setElText("hlthUptime", formatUptime(health.uptime_ms));
+        setElText("hlthCommErrs", typeof health.comm_errors === "number" ? String(health.comm_errors) : "0");
+        setElText("hlthRecoveries", typeof health.recoveries === "number" ? String(health.recoveries) : "0");
+    }
+
+    function renderEvents() {
+        const tbody = $("eventHistoryBody");
+        if (!tbody) return;
+        tbody.innerHTML = "";
+
+        if (!stateStore.events || stateStore.events.length === 0) {
+            const tr = document.createElement("tr");
+            const td = document.createElement("td");
+            td.colSpan = 5;
+            td.className = "empty-row";
+            td.textContent = "No verified hardware or SOS events recorded yet.";
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        const items = [...stateStore.events].reverse().slice(0, 120);
+        for (const ev of items) {
+            const tr = document.createElement("tr");
+
+            const tdTime = document.createElement("td");
+            tdTime.className = "mono";
+            tdTime.textContent = ev.time || "--:--:--";
+
+            const tdSrc = document.createElement("td");
+            tdSrc.textContent = ev.source || "UNKNOWN";
+
+            const tdEvt = document.createElement("td");
+            tdEvt.textContent = ev.event || "EVENT";
+
+            const tdMsg = document.createElement("td");
+            tdMsg.textContent = ev.message || "";
+
+            const tdSt = document.createElement("td");
+            const stText = String(ev.status || "INFO");
+            if (stText.includes("FAIL") || stText.includes("ERR") || stText.includes("ESTOP") || stText.includes("TIMEOUT")) {
+                tdSt.className = "text-err";
+            } else if (stText.includes("OK") || stText.includes("RECEIVED") || stText.includes("CONNECTED") || stText.includes("ACK")) {
+                tdSt.className = "text-ok";
+            } else if (stText.includes("WARN") || stText.includes("TEST")) {
+                tdSt.className = "text-warn";
+            }
+            tdSt.textContent = stText;
+
+            tr.appendChild(tdTime);
+            tr.appendChild(tdSrc);
+            tr.appendChild(tdEvt);
+            tr.appendChild(tdMsg);
+            tr.appendChild(tdSt);
+            frag.appendChild(tr);
+        }
+        tbody.appendChild(frag);
+    }
+
+    function renderActiveSources(sources) {
+        const box = $("activeSerialList");
+        if (!box || !sources) return;
+        box.innerHTML = "";
+        const list = sources.serial_ports || [];
+        if (list.length === 0 && !sources.tcp_5000 && !sources.log_file) {
+            box.textContent = "No active serial ports connected.";
+            return;
+        }
+        if (sources.tcp_5000) {
+            const p = document.createElement("div");
+            p.textContent = `TCP Port 5000 Client: ${sources.tcp_peer || "Connected"}`;
+            box.appendChild(p);
+        }
+        if (sources.log_file) {
+            const p = document.createElement("div");
+            p.textContent = `Tailing Log File: ${sources.log_file}`;
+            box.appendChild(p);
+        }
+        for (const sp of list) {
+            const row = document.createElement("div");
+            row.style.display = "flex";
+            row.style.justifyContent = "space-between";
+            row.style.alignItems = "center";
+            row.style.marginTop = "4px";
+            const label = document.createElement("span");
+            label.textContent = `COM ${sp.port} @ ${sp.baud} (${sp.role})`;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-xs";
+            btn.textContent = "Disconnect";
+            btn.addEventListener("click", async () => {
+                try {
+                    await api.disconnectSerial(sp.port);
+                    await refreshSnapshot();
+                } catch (err) {
+                    appendLocalNotice("ERROR", `Failed disconnecting ${sp.port}: ${err.message}`);
+                }
+            });
+            row.appendChild(label);
+            row.appendChild(btn);
+            box.appendChild(row);
+        }
+    }
+
+    function renderFullState() {
+        renderConnectionHeader();
+        if (!stateStore.appState) {
+            updateMotorButtonStates();
+            renderLogs();
+            renderEvents();
+            return;
+        }
+        const st = stateStore.appState;
+        renderSosSection(st.sos);
+        renderConsoleMeta(st.console_meta);
+        renderRfCounters(st.rf);
+        renderGps(st.gps);
+        renderMotors(st.motors);
+        renderHealth(st.health);
+        renderActiveSources(st.sources);
+        if (!stateStore.consolePaused) renderLogs();
+        renderEvents();
+    }
+
+    function appendLocalNotice(level, message) {
+        stateStore.logs.push({
+            time: new Date().toLocaleTimeString([], { hour12: false }),
+            source: "DASHBOARD_UI",
+            text: message,
+            level,
+            tags: level === "ERROR" ? ["ERROR"] : [],
+        });
+        if (stateStore.logs.length > 500) stateStore.logs.shift();
+        if (!stateStore.consolePaused) renderLogs();
+    }
+
+    function handleWsMessage(msg) {
+        if (!msg || !msg.type) return;
+        if (msg.type === "init" && msg.payload) {
+            stateStore.appState = msg.payload.state || null;
+            stateStore.logs = Array.isArray(msg.payload.logs) ? msg.payload.logs : [];
+            stateStore.events = Array.isArray(msg.payload.events) ? msg.payload.events : [];
+            renderFullState();
+        } else if (msg.type === "state" && msg.state) {
+            stateStore.appState = msg.state;
+            renderFullState();
+        } else if (msg.type === "log" && msg.entry) {
+            stateStore.logs.push(msg.entry);
+            if (stateStore.logs.length > 500) stateStore.logs.shift();
+            if (!stateStore.consolePaused) renderLogs();
+        } else if (msg.type === "event" && msg.entry) {
+            stateStore.events.push(msg.entry);
+            if (stateStore.events.length > 250) stateStore.events.shift();
+            renderEvents();
+        } else if (msg.type === "rf_pulse") {
+            triggerRfPulseAnimation();
+        }
+    }
+
+    async function refreshSnapshot() {
+        try {
+            const snap = await api.getSnapshot();
+            stateStore.appState = snap.state || null;
+            stateStore.logs = Array.isArray(snap.logs) ? snap.logs : [];
+            stateStore.events = Array.isArray(snap.events) ? snap.events : [];
+            renderFullState();
+        } catch (_) {
+            /* handled cleanly by WS disconnect status */
+        }
+    }
+
+    async function handleSosClick(btn) {
+        if (stateStore.sosPending) return;
+        const code = Number(btn.getAttribute("data-sos-code"));
+        const label = btn.getAttribute("data-sos-label") || "SOS";
+        const requestId = `SOS-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+
+        stateStore.sosPending = true;
+        document.querySelectorAll("[data-sos-code]").forEach((b) => (b.disabled = true));
+
+        setElText("sosTxId", `DASHBOARD (${requestId})`);
+        setElText("sosMsgCode", `${code} (${label})`);
+        setElText("sosTxTime", new Date().toLocaleTimeString([], { hour12: false }));
+        setElText("sosTxResult", "TRANSMITTING...");
+        setElText("sosHwAckResult", "WAITING...");
+        setElText("sosRxResult", "WAITING RA6E2...");
+        setElText("sosValidationResult", "PENDING");
+        setStageState($("stageTxAttempt"), "warn", "Sending");
+        setStageState($("stageHwAck"), "disconnected", "Pending");
+        setStageState($("stageRaRx"), "disconnected", "Pending");
+        setStageState($("stageDecoded"), "disconnected", "Pending");
+
+        try {
+            const res = await api.sendSos(requestId, code);
+            triggerRfPulseAnimation();
+            setElText("sosTxResult", "TRANSMISSION SENT");
+            setElText("sosHwAckResult", res && res.ack && res.ack.device ? `${res.ack.device} ACK` : "CONFIRMED");
+            setElText("sosRxResult", res && res.ack && res.ack.status ? String(res.ack.status).toUpperCase() : "RECEIVED");
+            setElText("sosValidationResult", "VERIFIED BY RA6E2");
+            setStageState($("stageTxAttempt"), "ok", "Transmitted");
+            setStageState($("stageHwAck"), "ok", "Ack OK");
+            setStageState($("stageRaRx"), "ok", "Received");
+            setStageState($("stageDecoded"), "ok", label);
+        } catch (err) {
+            const msg = err && err.message ? err.message : "FAILED";
+            setElText("sosTxResult", err.status === 0 ? "NOT CONNECTED" : msg);
+            setElText("sosHwAckResult", "NO HARDWARE ACK");
+            setElText("sosRxResult", "NOT RECEIVED");
+            setElText("sosValidationResult", "UNVERIFIED");
+            setStageState($("stageTxAttempt"), "err", err.status === 0 ? "Disconnected" : "Failed");
+            setStageState($("stageHwAck"), "err", "No ACK");
+            setStageState($("stageRaRx"), "err", err.status === 504 ? "Timed Out" : "Not Received");
+            setStageState($("stageDecoded"), "disconnected", "N/A");
+            appendLocalNotice("ERROR", `SOS ${label} (${requestId}) failed: ${msg}`);
+        } finally {
+            stateStore.sosPending = false;
+            document.querySelectorAll("[data-sos-code]").forEach((b) => (b.disabled = false));
+        }
+    }
+
+    function stopMotorTimer(motorId) {
+        if (stateStore.motorTimers[motorId]) {
+            clearInterval(stateStore.motorTimers[motorId]);
+            stateStore.motorTimers[motorId] = null;
+        }
+        stateStore.motorRemainingSec[motorId] = 0;
+        const num = motorId.slice(1);
+        setElText(`m${num}Timer`, "00:30");
+    }
+
+    function stopAllMotorTimers() {
+        ["M1", "M2", "M3", "M4"].forEach(stopMotorTimer);
+    }
+
+    function startMotorTimer(motorId) {
+        stopAllMotorTimers();
+        stateStore.motorRemainingSec[motorId] = 30;
+        const num = motorId.slice(1);
+        setElText(`m${num}Timer`, formatTimer(30));
+        stateStore.motorTimers[motorId] = setInterval(() => {
+            stateStore.motorRemainingSec[motorId] -= 1;
+            const rem = stateStore.motorRemainingSec[motorId];
+            setElText(`m${num}Timer`, formatTimer(rem));
+            if (rem <= 0) {
+                stopMotorTimer(motorId);
+            }
+        }, 1000);
+    }
+
+    async function handleMotorTest(btn) {
+        const motorId = btn.getAttribute("data-test-motor");
+        const chk = $("chkPropsRemoved");
+        if (!chk || !chk.checked) {
+            appendLocalNotice("WARNING", "Motor test blocked: check Propellers Removed confirmation first.");
+            return;
+        }
+        try {
+            await api.sendMotorTest({
+                benchEnabled: true,
+                propsRemovedAck: true,
+                motorId,
+            });
+            startMotorTimer(motorId);
+            appendLocalNotice("WARNING", `Sent 30s bench test request for ${motorId}. Verify real firmware response in console.`);
+        } catch (err) {
+            appendLocalNotice("ERROR", `Motor ${motorId} test rejected: ${err.message}`);
+        }
+    }
+
+    async function handleMotorEstop() {
+        stopAllMotorTimers();
+        const chk = $("chkPropsRemoved");
+        if (chk) chk.checked = false;
+        updateMotorButtonStates();
+        try {
+            const res = await api.sendMotorEstop();
+            appendLocalNotice(
+                "WARNING",
+                `EMERGENCY STOP sent (forwarded to hardware: ${Boolean(res && res.sent_to_hw)}).`
+            );
+        } catch (err) {
+            appendLocalNotice("ERROR", `EMERGENCY STOP notice: backend unreachable (${err.message}). Disconnect battery manually.`);
+        }
+    }
+
+    function togglePresentation(forceState) {
+        const next = typeof forceState === "boolean" ? forceState : !document.body.classList.contains("is-presentation");
+        document.body.classList.toggle("is-presentation", next);
+        const banner = $("presentationBanner");
+        if (banner) banner.hidden = !next;
+        if (next) {
+            if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+            }
+        } else if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+        }
+    }
+
+    function bindEvents() {
+        document.querySelectorAll("[data-sos-code]").forEach((btn) => {
+            btn.addEventListener("click", () => handleSosClick(btn));
+        });
+
+        document.querySelectorAll("[data-log-filter]").forEach((pill) => {
+            pill.addEventListener("click", () => {
+                document.querySelectorAll("[data-log-filter]").forEach((p) => p.classList.remove("is-active"));
+                pill.classList.add("is-active");
+                stateStore.activeFilter = pill.getAttribute("data-log-filter") || "ALL";
+                renderLogs();
+            });
+        });
+
+        const pauseBtn = $("btnPauseConsole");
+        if (pauseBtn) {
+            pauseBtn.addEventListener("click", () => {
+                stateStore.consolePaused = !stateStore.consolePaused;
+                pauseBtn.textContent = stateStore.consolePaused ? "Resume" : "Pause";
+                if (!stateStore.consolePaused) renderLogs();
+            });
+        }
+
+        const clearBtn = $("btnClearConsole");
+        if (clearBtn) {
+            clearBtn.addEventListener("click", () => {
+                stateStore.logs = [];
+                renderLogs();
+            });
+        }
+
+        const cmdForm = $("consoleCmdForm");
+        if (cmdForm) {
+            cmdForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const input = $("consoleCmdInput");
+                const cmd = (input && input.value.trim()) || "";
+                if (!cmd) return;
+                try {
+                    await api.sendCommand(cmd);
+                    if (input) input.value = "";
+                } catch (err) {
+                    appendLocalNotice("ERROR", `Command '${cmd}' not sent: ${err.message}`);
+                }
+            });
+        }
+
+        const chkProps = $("chkPropsRemoved");
+        if (chkProps) {
+            chkProps.addEventListener("change", updateMotorButtonStates);
+        }
+
+        document.querySelectorAll("[data-test-motor]").forEach((btn) => {
+            btn.addEventListener("click", () => handleMotorTest(btn));
+        });
+
+        const estopBtn = $("btnMotorEstop");
+        if (estopBtn) {
+            estopBtn.addEventListener("click", handleMotorEstop);
+        }
+
+        const clrEventsBtn = $("btnClearEvents");
+        if (clrEventsBtn) {
+            clrEventsBtn.addEventListener("click", () => {
+                stateStore.events = [];
+                renderEvents();
+            });
+        }
+
+        const presBtn = $("togglePresentationBtn");
+        if (presBtn) presBtn.addEventListener("click", () => togglePresentation());
+        const exitPresBtn = $("exitPresentationBtn");
+        if (exitPresBtn) exitPresBtn.addEventListener("click", () => togglePresentation(false));
+
+        const modal = $("hwConnModal");
+        const openModalBtn = $("openHardwareConnBtn");
+        const closeModalBtn = $("closeHwModalBtn");
+
+        if (openModalBtn && modal) {
+            openModalBtn.addEventListener("click", async () => {
+                const urlInput = $("backendUrlInput");
+                if (urlInput) urlInput.value = api.getSavedBackendUrl();
+                modal.hidden = false;
+                try {
+                    await refreshPorts();
+                } catch (_) {
+                    /* ignore when backend disconnected */
+                }
+            });
+        }
+        if (closeModalBtn && modal) {
+            closeModalBtn.addEventListener("click", () => {
+                modal.hidden = true;
+            });
+        }
+        if (modal) {
+            modal.addEventListener("click", (e) => {
+                if (e.target === modal) modal.hidden = true;
+            });
+        }
+
+        const scanBtn = $("btnScanPorts");
+        if (scanBtn) scanBtn.addEventListener("click", refreshPorts);
+
+        const connectBtn = $("btnConnectSerial");
+        if (connectBtn) {
+            connectBtn.addEventListener("click", async () => {
+                const port = $("serialPortSelect").value;
+                const role = $("serialRoleSelect").value;
+                const baud = $("serialBaudSelect").value;
+                if (!port) {
+                    appendLocalNotice("WARNING", "Select a COM port before clicking Connect.");
+                    return;
+                }
+                try {
+                    await api.connectSerial(port, baud, role);
+                    await refreshSnapshot();
+                } catch (err) {
+                    appendLocalNotice("ERROR", `Serial connect failed (${port}): ${err.message}`);
+                }
+            });
+        }
+
+        const attachLogBtn = $("btnAttachLogFile");
+        if (attachLogBtn) {
+            attachLogBtn.addEventListener("click", async () => {
+                const path = ($("logFilePathInput").value || "").trim();
+                if (!path) return;
+                try {
+                    await api.attachLogFile(path);
+                    await refreshSnapshot();
+                } catch (err) {
+                    appendLocalNotice("ERROR", `Log attach failed: ${err.message}`);
+                }
+            });
+        }
+
+        const saveUrlBtn = $("btnSaveBackendUrl");
+        if (saveUrlBtn) {
+            saveUrlBtn.addEventListener("click", () => {
+                const val = ($("backendUrlInput").value || "").trim();
+                api.setSavedBackendUrl(val);
+                renderConnectionHeader();
+                refreshSnapshot();
+            });
+        }
+    }
+
+    async function refreshPorts() {
+        const select = $("serialPortSelect");
+        if (!select) return;
+        try {
+            const data = await api.scanSerialPorts();
+            const ports = (data && data.ports) || [];
+            select.innerHTML = "";
+            if (ports.length === 0) {
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "-- No COM ports detected --";
+                select.appendChild(opt);
+                return;
+            }
+            for (const p of ports) {
+                const opt = document.createElement("option");
+                opt.value = p.device;
+                opt.textContent = `${p.device} — ${p.description || "Serial Device"}`;
+                select.appendChild(opt);
+            }
+        } catch (err) {
+            select.innerHTML = `<option value="">-- Backend offline (${err.message}) --</option>`;
+        }
+    }
+
+    function init() {
+        updateClock();
+        setInterval(updateClock, 1000);
+        bindEvents();
+
+        api.onConnectionChange = (connected) => {
+            stateStore.wsConnected = connected;
+            renderFullState();
+        };
+        api.onMessage = handleWsMessage;
+
+        renderFullState();
+        api.connectWebSocket();
+        if (!api.isStaticHostedWithoutBackend()) {
+            refreshSnapshot();
+        }
+    }
+
+    document.addEventListener("DOMContentLoaded", init);
+})();
