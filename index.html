@@ -1,487 +1,301 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b14" />
-  <meta name="description" content="VLSI 2027 RESQ-UAV Intelligent SOS Rescue Command Center for Renesas RA6E2" />
-  <title>RESQ-UAV | INTELLIGENT SOS RESCUE COMMAND CENTER</title>
-  <link rel="stylesheet" href="css/styles.css" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RESQ-UAV COMMAND CENTER</title>
+    <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <div class="cmd-shell" id="cmdShell">
-    <!-- ======================================================================
-         TOP ENGINEERING HEADER
-         ====================================================================== -->
-    <header class="cmd-header">
-      <div class="brand-block">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-        </div>
-        <div>
-          <h1 class="cmd-title">RESQ-UAV | INTELLIGENT SOS RESCUE COMMAND CENTER</h1>
-          <p class="cmd-subtitle">RENESAS RA6E2 EMBEDDED CONTROL &amp; REAL-TIME COMMUNICATION MONITOR</p>
-        </div>
-      </div>
+    <div class="dashboard-wrap">
 
-      <div class="header-controls">
-        <div class="status-badge" id="linkStatusBadge" data-state="disconnected">
-          <span class="badge-dot"></span>
-          <span id="linkStatusText">DISCONNECTED</span>
-        </div>
+        <!-- 1. HEADER -->
+        <header class="cmd-header">
+            <div class="header-brand">
+                <span class="brand-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                        <circle cx="12" cy="19" r="1.2" fill="currentColor"/>
+                        <path d="M2 8.82a15 15 0 0 1 20 0"/>
+                    </svg>
+                </span>
+                <div>
+                    <h1 class="cmd-title">RESQ-UAV COMMAND CENTER</h1>
+                    <p class="cmd-subtitle">RENESAS RA6E2 · SOS COMMUNICATION &amp; RESCUE MONITORING</p>
+                </div>
+            </div>
 
-        <div class="clock-box mono" id="headerClock">--:--:--</div>
+            <button type="button" class="live-pill" id="liveSystemPill" data-state="disconnected" title="Click to configure Serial COM / Backend Connection">
+                <span class="live-dot"></span>
+                <span class="live-label">LIVE SYSTEM</span>
+                <span class="live-sep">·</span>
+                <span class="live-state" id="liveSystemState">DISCONNECTED</span>
+            </button>
+        </header>
 
-        <button type="button" class="btn-tech" id="openHardwareConnBtn">Serial / Hardware Link</button>
-        <button type="button" class="btn-presentation" id="togglePresentationBtn">Presentation Mode</button>
-      </div>
-    </header>
+        <!-- 2. THREE SMALL STATUS CARDS -->
+        <section class="status-trio" aria-label="Link Summary">
+            <div class="mini-card">
+                <span class="mini-label">TRANSMITTER</span>
+                <div class="mini-main">
+                    <span class="mini-device">Arduino UNO</span>
+                    <span class="mini-status" id="cardTxStatus" data-state="disconnected">DISCONNECTED</span>
+                </div>
+            </div>
 
-    <!-- Presentation Mode Sticky Bar (visible only in Presentation Mode) -->
-    <div class="pres-bar" id="presentationBanner" hidden>
-      <div class="pres-pills">
-        <span class="pres-tag">VLSI DESIGN CONTEST 2027</span>
-        <span>1. SOS Request</span>
-        <span>2. Wireless TX</span>
-        <span>3. NRF24L01</span>
-        <span>4. RA6E2 RX</span>
-        <span>5. Debug Console</span>
-        <span>6. GPS Tracking</span>
-        <span>7. ESC Health</span>
-      </div>
-      <button type="button" class="btn-tech" id="exitPresentationBtn">Exit Presentation</button>
+            <div class="mini-card">
+                <span class="mini-label">WIRELESS LINK</span>
+                <div class="mini-main">
+                    <span class="mini-device">NRF24L01</span>
+                    <span class="mini-status" id="cardLinkStatus" data-state="disconnected">DISCONNECTED</span>
+                </div>
+            </div>
+
+            <div class="mini-card">
+                <span class="mini-label">RECEIVER</span>
+                <div class="mini-main">
+                    <span class="mini-device">Renesas RA6E2</span>
+                    <span class="mini-status" id="cardRxStatus" data-state="disconnected">DISCONNECTED</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. MAIN SOS COMMUNICATION CARD -->
+        <section class="panel-card sos-card" aria-label="Live SOS Communication">
+            <div class="card-head">
+                <h2 class="card-title">LIVE SOS COMMUNICATION</h2>
+                <span class="card-meta mono" id="sosTimestamp">--:--:--</span>
+            </div>
+
+            <div class="rf-stage">
+                <!-- Left Node: SOS BOX / Arduino UNO -->
+                <div class="hw-node" id="nodeUnoCard" data-state="disconnected">
+                    <div class="hw-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="4" y="4" width="16" height="16" rx="2"/>
+                            <rect x="9" y="9" width="6" height="6" rx="1"/>
+                            <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>
+                        </svg>
+                    </div>
+                    <div class="hw-text">
+                        <strong>SOS BOX</strong>
+                        <span>Arduino UNO</span>
+                    </div>
+                </div>
+
+                <!-- Center: Event-Driven Wireless Waves -->
+                <div class="rf-waves-box" id="rfWaveBridge" data-anim="idle">
+                    <svg class="rf-waves-svg" viewBox="0 0 180 64" aria-hidden="true">
+                        <line x1="12" y1="32" x2="168" y2="32" class="rf-rail"/>
+                        <g class="wave-group">
+                            <path d="M72 20 A 18 18 0 0 0 72 44" class="wave-arc w3"/>
+                            <path d="M79 24 A 11 11 0 0 0 79 40" class="wave-arc w2"/>
+                            <circle cx="90" cy="32" r="4" class="wave-core"/>
+                            <path d="M101 24 A 11 11 0 0 1 101 40" class="wave-arc w2"/>
+                            <path d="M108 20 A 18 18 0 0 1 108 44" class="wave-arc w3"/>
+                        </g>
+                        <circle cx="12" cy="32" r="3" class="rail-end"/>
+                        <circle cx="168" cy="32" r="3" class="rail-end"/>
+                    </svg>
+                    <span class="rf-freq-tag">NRF24L01 · 2.4 GHz · CH 100</span>
+                </div>
+
+                <!-- Right Node: Renesas RA6E2 -->
+                <div class="hw-node hw-node-rx" id="nodeRaCard" data-state="disconnected">
+                    <div class="hw-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="5" width="18" height="14" rx="2"/>
+                            <path d="M7 9h4M7 13h6M15 9h2v6h-2"/>
+                            <path d="M7 3v2M12 3v2M17 3v2M7 19v2M12 19v2M17 19v2"/>
+                        </svg>
+                    </div>
+                    <div class="hw-text">
+                        <strong>Renesas RA6E2</strong>
+                        <span>NRF24 Receiver MCU</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sos-metrics">
+                <div class="metric-cell">
+                    <span class="metric-label">LAST MESSAGE</span>
+                    <strong class="metric-value" id="sosLastMessage">DISCONNECTED</strong>
+                </div>
+                <div class="metric-cell">
+                    <span class="metric-label">Message code</span>
+                    <strong class="metric-value mono" id="sosMessageCode">N/A</strong>
+                </div>
+                <div class="metric-cell">
+                    <span class="metric-label">Packet validity</span>
+                    <strong class="metric-value" id="sosValidity">N/A</strong>
+                </div>
+                <div class="metric-cell">
+                    <span class="metric-label">ACK status</span>
+                    <strong class="metric-value" id="sosAckStatus">N/A</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. TWO SMALL STATUS CARDS -->
+        <section class="status-duo" aria-label="MCU Debug and Motor Controller">
+            <div class="panel-card">
+                <div class="card-head">
+                    <h2 class="card-title">RA6E2 DEBUG STATUS</h2>
+                </div>
+                <div class="kv-rows">
+                    <div class="kv-row">
+                        <span class="kv-key">RX FIFO</span>
+                        <strong class="kv-val mono" id="dbgRxFifo">N/A</strong>
+                    </div>
+                    <div class="kv-row">
+                        <span class="kv-key">Packet processed</span>
+                        <strong class="kv-val mono" id="dbgPackets">N/A</strong>
+                    </div>
+                    <div class="kv-row">
+                        <span class="kv-key">Validation status</span>
+                        <strong class="kv-val" id="dbgValidation">N/A</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel-card motor-panel">
+                <div class="card-head">
+                    <h2 class="card-title">MOTOR CONTROLLER</h2>
+                    <span class="esc-tag" id="motorDiagOverallState" data-state="idle">READY</span>
+                </div>
+                <div class="motor-cards-grid">
+                    <div class="motor-card-item" id="escChipM1" data-state="idle">
+                        <div class="mc-top"><strong>M1 FRONT LEFT</strong><span class="mc-pin mono">P301/GPT4</span></div>
+                        <div class="mc-row"><span>ESC</span><strong id="m1Esc">DISARMED</strong></div>
+                        <div class="mc-row"><span>GPT PWM</span><strong id="m1Gpt">N/A</strong></div>
+                        <div class="mc-row"><span>Test</span><strong id="m1State">READY</strong></div>
+                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m1Timer">--</strong></div>
+                    </div>
+                    <div class="motor-card-item" id="escChipM2" data-state="idle">
+                        <div class="mc-top"><strong>M2 FRONT RIGHT</strong><span class="mc-pin mono">P409/GPT1A</span></div>
+                        <div class="mc-row"><span>ESC</span><strong id="m2Esc">DISARMED</strong></div>
+                        <div class="mc-row"><span>GPT PWM</span><strong id="m2Gpt">N/A</strong></div>
+                        <div class="mc-row"><span>Test</span><strong id="m2State">READY</strong></div>
+                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m2Timer">--</strong></div>
+                    </div>
+                    <div class="motor-card-item" id="escChipM3" data-state="idle">
+                        <div class="mc-top"><strong>M3 REAR RIGHT</strong><span class="mc-pin mono">P408/GPT1B</span></div>
+                        <div class="mc-row"><span>ESC</span><strong id="m3Esc">DISARMED</strong></div>
+                        <div class="mc-row"><span>GPT PWM</span><strong id="m3Gpt">N/A</strong></div>
+                        <div class="mc-row"><span>Test</span><strong id="m3State">READY</strong></div>
+                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m3Timer">--</strong></div>
+                    </div>
+                    <div class="motor-card-item" id="escChipM4" data-state="idle">
+                        <div class="mc-top"><strong>M4 REAR LEFT</strong><span class="mc-pin mono">P113/GPT2A</span></div>
+                        <div class="mc-row"><span>ESC</span><strong id="m4Esc">DISARMED</strong></div>
+                        <div class="mc-row"><span>GPT PWM</span><strong id="m4Gpt">N/A</strong></div>
+                        <div class="mc-row"><span>Test</span><strong id="m4State">READY</strong></div>
+                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m4Timer">--</strong></div>
+                    </div>
+                </div>
+                <label class="props-check">
+                    <input type="checkbox" id="propsRemovedChk" />
+                    <span>Propellers removed &amp; frame secured (required before motor test)</span>
+                </label>
+                <div class="motor-controls-row">
+                    <button type="button" class="btn-motor-start" id="btnStartNextMotor">START NEXT MOTOR TEST</button>
+                    <button type="button" class="btn-motor-estop" id="btnMotorEstop">STOP TEST / EMERGENCY STOP</button>
+                </div>
+                <div class="motor-footer">
+                    <span class="motor-safe-pill" id="motorDefaultStatus">Default: TEST DISABLED</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4B. FLIGHT DIRECTION DEMONSTRATION (SIMULATION MODE ONLY) -->
+        <section class="panel-card dir-demo-card" aria-label="Flight Direction Simulation">
+            <div class="card-head">
+                <div>
+                    <h2 class="card-title">FLIGHT DIRECTION DEMONSTRATION</h2>
+                    <span class="dir-subtitle">30s command visualization only — motors remain locked at safe idle</span>
+                </div>
+                <span class="esc-tag" id="flightDemoStateBadge" data-state="idle">SIMULATION MODE · READY</span>
+            </div>
+            <div class="dir-demo-body">
+                <div class="dir-btn-grid">
+                    <button type="button" class="dir-btn" data-dir="UP" id="btnDirUp">UP · 30s</button>
+                    <button type="button" class="dir-btn" data-dir="DOWN" id="btnDirDown">DOWN · 30s</button>
+                    <button type="button" class="dir-btn" data-dir="RIGHT" id="btnDirRight">RIGHT · 30s</button>
+                    <button type="button" class="dir-btn" data-dir="LEFT" id="btnDirLeft">LEFT · 30s</button>
+                </div>
+                <div class="dir-status-box">
+                    <div class="mc-row"><span>Direction</span><strong id="flightDemoDir">NONE</strong></div>
+                    <div class="mc-row"><span>Status</span><strong id="flightDemoStatus">READY</strong></div>
+                    <div class="mc-row"><span>Countdown</span><strong class="mono" id="flightDemoTimer">--</strong></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. DEBUG CONSOLE -->
+        <section class="panel-card console-card" aria-label="Renesas Debug Console">
+            <div class="card-head">
+                <h2 class="card-title">RENESAS DEBUG CONSOLE</h2>
+                <span class="console-badge" id="consoleStatusTag" data-state="disconnected">DISCONNECTED</span>
+            </div>
+
+            <div class="terminal-box" id="debugTerminal" role="log" aria-live="polite">
+                <div class="term-empty">DISCONNECTED — Waiting for real Renesas RA6E2 serial or TCP data.</div>
+            </div>
+        </section>
+
     </div>
 
-    <!-- ======================================================================
-         MAIN COMMAND CENTER GRID
-         ====================================================================== -->
-    <main class="cmd-grid">
-      <!-- ====================================================================
-           SECTION A: LIVE SOS COMMUNICATION
-           ==================================================================== -->
-      <section class="panel panel-sos" aria-labelledby="secAHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION A</span>
-            <h2 id="secAHeading" class="panel-title">LIVE SOS COMMUNICATION</h2>
-          </div>
-          <span class="meta-tag mono" id="sosLinkHint">ARDUINO UNO &harr; NRF24L01 &harr; BGK-RA6E2</span>
-        </div>
-
-        <!-- 3 SOS Dispatch Buttons -->
-        <div class="sos-action-bar">
-          <button type="button" class="sos-btn sos-btn-emergency" data-sos-code="0" data-sos-label="EMERGENCY">
-            <span class="sos-code mono">CODE 0</span>
-            <strong>EMERGENCY</strong>
-            <small>Critical Distress SOS</small>
-          </button>
-          <button type="button" class="sos-btn sos-btn-medicine" data-sos-code="1" data-sos-label="MEDICINE">
-            <span class="sos-code mono">CODE 1</span>
-            <strong>MEDICINE</strong>
-            <small>Medical Supply Request</small>
-          </button>
-          <button type="button" class="sos-btn sos-btn-food" data-sos-code="2" data-sos-label="FOOD">
-            <span class="sos-code mono">CODE 2</span>
-            <strong>FOOD</strong>
-            <small>Food &amp; Water Essentials</small>
-          </button>
-        </div>
-
-        <!-- Transmitter <-> Event-Triggered Wireless Signal <-> Receiver -->
-        <div class="rf-link-stage">
-          <div class="node-card" id="txNodeCard">
-            <div class="node-tag">TRANSMITTER</div>
-            <strong class="node-title">Arduino UNO</strong>
-            <span class="node-hw mono">3 SOS Push Buttons + NRF24L01</span>
-            <span class="node-state" id="txNodeState">IDLE</span>
-          </div>
-
-          <div class="rf-bridge" id="rfSignalBridge" data-anim="idle" aria-label="Wireless RF Signal Indicator">
-            <svg class="rf-svg" viewBox="0 0 260 64" width="100%" height="64">
-              <line x1="12" y1="32" x2="248" y2="32" class="rf-track" />
-              <path d="M 96 18 Q 108 32 96 46" class="rf-arc rf-arc-1" />
-              <path d="M 114 12 Q 130 32 114 52" class="rf-arc rf-arc-2" />
-              <path d="M 132 6 Q 152 32 132 58" class="rf-arc rf-arc-3" />
-              <circle cx="24" cy="32" r="5" class="rf-packet" id="rfPacketDot" />
-            </svg>
-            <span class="rf-bridge-label mono" id="rfBridgeLabel">2.4 GHz • CH 100 • 250 KBPS • NODE1</span>
-          </div>
-
-          <div class="node-card" id="rxNodeCard">
-            <div class="node-tag">UAV RECEIVER</div>
-            <strong class="node-title">Renesas RA6E2</strong>
-            <span class="node-hw mono">BGK-RA6E2 + NRF24L01 PRX</span>
-            <span class="node-state" id="rxNodeState">LISTENING / DISCONNECTED</span>
-          </div>
-        </div>
-
-        <!-- 4 Distinct Communication Verification States -->
-        <div class="comm-stages">
-          <div class="stage-pill" id="stageTxAttempt" data-state="idle">1. Transmission Attempted: <strong>NO</strong></div>
-          <div class="stage-pill" id="stageHwAck" data-state="idle">2. Hardware ACK Received: <strong>N/A</strong></div>
-          <div class="stage-pill" id="stageRaRx" data-state="idle">3. Packet Received by RA6E2: <strong>NO</strong></div>
-          <div class="stage-pill" id="stageDecoded" data-state="idle">4. Payload Successfully Decoded: <strong>NO</strong></div>
-        </div>
-
-        <!-- Detailed SOS Fields -->
-        <div class="kv-grid-4">
-          <div class="kv-box"><span>Transmitter Identity</span><strong id="sosTxId" class="mono">N/A</strong></div>
-          <div class="kv-box"><span>Message Code / Type</span><strong id="sosMsgCode" class="mono">N/A</strong></div>
-          <div class="kv-box"><span>Transmission Timestamp</span><strong id="sosTxTime" class="mono">N/A</strong></div>
-          <div class="kv-box"><span>Transmission Result</span><strong id="sosTxResult">N/A</strong></div>
-          <div class="kv-box"><span>Hardware ACK Result</span><strong id="sosHwAckResult">N/A</strong></div>
-          <div class="kv-box"><span>Receiver Packet Reception</span><strong id="sosRxResult">N/A</strong></div>
-          <div class="kv-box"><span>Payload Validation Result</span><strong id="sosValidationResult">N/A</strong></div>
-          <div class="kv-box"><span>Active Link Source</span><strong id="sosActiveSource" class="mono">DISCONNECTED</strong></div>
-        </div>
-      </section>
-
-      <!-- ====================================================================
-           SECTION B: RENESAS DEBUG CONSOLE (MOST IMPORTANT SECTION)
-           ==================================================================== -->
-      <section class="panel panel-console" aria-labelledby="secBHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION B &bull; PRIMARY DIAGNOSTIC STREAM</span>
-            <h2 id="secBHeading" class="panel-title">RENESAS RA6E2 LIVE DEBUG CONSOLE</h2>
-          </div>
-          <div class="console-head-actions">
-            <span class="console-mode-pill mono" id="consoleConnBadge" data-state="disconnected">DISCONNECTED</span>
-            <button type="button" class="btn-xs" id="btnPauseConsole">Pause</button>
-            <button type="button" class="btn-xs" id="btnClearConsole">Clear</button>
-          </div>
-        </div>
-
-        <!-- Key Firmware Telemetry Summary Extracted From Real Logs -->
-        <div class="console-meta-strip mono">
-          <span>MCU: <strong id="dbgMcu">BGK-RA6E2 (N/A)</strong></span>
-          <span>Clocks: <strong id="dbgClocks">N/A</strong></span>
-          <span>RX FIFO: <strong id="dbgFifo">N/A</strong></span>
-          <span>Last Payload: <strong id="dbgPayload">N/A</strong></span>
-          <span>Decoded: <strong id="dbgDecoded">N/A</strong></span>
-          <span>Validation: <strong id="dbgValid">N/A</strong></span>
-        </div>
-
-        <!-- Filter Pills -->
-        <div class="filter-bar" role="group" aria-label="Debug Log Filters">
-          <button type="button" class="filter-pill is-active" data-log-filter="ALL">All</button>
-          <button type="button" class="filter-pill" data-log-filter="NRF24">NRF24</button>
-          <button type="button" class="filter-pill" data-log-filter="RX">RX</button>
-          <button type="button" class="filter-pill" data-log-filter="SOS">SOS</button>
-          <button type="button" class="filter-pill" data-log-filter="GPS">GPS</button>
-          <button type="button" class="filter-pill" data-log-filter="MOTOR">MOTOR</button>
-          <button type="button" class="filter-pill" data-log-filter="ERROR">ERROR</button>
-        </div>
-
-        <!-- Real Firmware Terminal -->
-        <div class="terminal-window mono" id="debugTerminal" aria-live="polite">
-          <div class="term-empty" id="termEmptyNotice">
-            [DISCONNECTED] No active serial/USB or TCP debug stream connected. Connect your Renesas RA6E2 COM port, log file, or TCP 5000 bridge via "Serial / Hardware Link". Zero fake hardware logs are generated.
-          </div>
-        </div>
-
-        <!-- Send Real Debug Command to RA6E2 -->
-        <form class="console-cmd-form" id="consoleCmdForm">
-          <input
-            type="text"
-            id="consoleCmdInput"
-            class="mono"
-            placeholder="Send command to connected RA6E2 (e.g. STATUS, CHECK_RF, READ_IMU, MOTOR_STATUS)"
-            autocomplete="off"
-          />
-          <button type="submit" class="btn-tech">Send</button>
-        </form>
-      </section>
-
-      <!-- ====================================================================
-           SECTION C: RF COMMUNICATION ANALYSIS
-           ==================================================================== -->
-      <section class="panel panel-rf" aria-labelledby="secCHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION C</span>
-            <h2 id="secCHeading" class="panel-title">RF COMMUNICATION ANALYSIS</h2>
-          </div>
-          <span class="meta-tag mono">NRF24L01+ PRX</span>
-        </div>
-
-        <div class="rf-config-strip">
-          <div class="cfg-item"><span>Address</span><strong class="mono">NODE1</strong></div>
-          <div class="cfg-item"><span>Channel</span><strong class="mono">100 (2500 MHz)</strong></div>
-          <div class="cfg-item"><span>Data Rate</span><strong class="mono">250 KBPS</strong></div>
-          <div class="cfg-item"><span>CRC</span><strong class="mono">16-bit</strong></div>
-          <div class="cfg-item"><span>Payload</span><strong class="mono">1 byte</strong></div>
-          <div class="cfg-item"><span>Auto ACK</span><strong class="mono">Enabled</strong></div>
-        </div>
-
-        <div class="counters-grid">
-          <div class="counter-box"><span>Packets Transmitted</span><strong class="mono" id="rfCntTx">N/A</strong></div>
-          <div class="counter-box"><span>Hardware ACK Successes</span><strong class="mono" id="rfCntAck">N/A</strong></div>
-          <div class="counter-box"><span>Packets Received</span><strong class="mono" id="rfCntRxTotal">N/A</strong></div>
-          <div class="counter-box"><span>Valid Packets</span><strong class="mono text-ok" id="rfCntValid">N/A</strong></div>
-          <div class="counter-box"><span>Invalid Packets</span><strong class="mono text-err" id="rfCntInvalid">N/A</strong></div>
-          <div class="counter-box"><span>Failed Transmissions</span><strong class="mono text-warn" id="rfCntFailed">N/A</strong></div>
-        </div>
-
-        <div class="kv-box">
-          <span>Last Reception Timestamp</span>
-          <strong class="mono" id="rfLastRxTime">N/A</strong>
-        </div>
-      </section>
-
-      <!-- ====================================================================
-           SECTION D: GPS RESCUE TRACKING
-           ==================================================================== -->
-      <section class="panel panel-gps" aria-labelledby="secDHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION D</span>
-            <h2 id="secDHeading" class="panel-title">GPS RESCUE TRACKING (NEO MODULE)</h2>
-          </div>
-          <span class="status-badge" id="gpsFixBadge" data-state="warn">
-            <span class="badge-dot"></span>
-            <span id="gpsFixBadgeText">NO GPS FIX</span>
-          </span>
-        </div>
-
-        <div class="kv-grid-3">
-          <div class="kv-box"><span>Latitude</span><strong class="mono" id="gpsLat">N/A</strong></div>
-          <div class="kv-box"><span>Longitude</span><strong class="mono" id="gpsLon">N/A</strong></div>
-          <div class="kv-box"><span>GPS Fix Status</span><strong id="gpsFixStatus">NO GPS FIX</strong></div>
-          <div class="kv-box"><span>Satellite Count</span><strong class="mono" id="gpsSats">N/A</strong></div>
-          <div class="kv-box"><span>Last GPS Update</span><strong class="mono" id="gpsLastUpdate">N/A</strong></div>
-          <div class="kv-box"><span>Location Validity</span><strong id="gpsValidity">INVALID / NO FIX</strong></div>
-        </div>
-
-        <div class="gps-map-box" id="gpsMapContainer">
-          <div class="gps-no-fix" id="gpsNoFixOverlay">
-            <strong>NO GPS FIX</strong>
-            <span>Map coordinates will render only when real NMEA / RA6E2 GPS coordinates are received.</span>
-          </div>
-          <iframe
-            id="gpsMapFrame"
-            class="gps-iframe"
-            title="Live Rescue GPS Location"
-            hidden
-          ></iframe>
-        </div>
-      </section>
-
-      <!-- ====================================================================
-           SECTION E: FOUR-MOTOR ESC MONITORING
-           ==================================================================== -->
-      <section class="panel panel-motors" aria-labelledby="secEHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION E</span>
-            <h2 id="secEHeading" class="panel-title">FOUR-MOTOR ESC MONITORING (A2212/8T 1800KV)</h2>
-          </div>
-          <div class="motor-safety-controls">
-            <label class="bench-unlock-label">
-              <input type="checkbox" id="chkPropsRemoved" />
-              <span>Propellers Removed (Enable 30s Bench Test)</span>
-            </label>
-            <button type="button" class="btn-estop" id="btnMotorEstop">EMERGENCY STOP</button>
-          </div>
-        </div>
-
-        <div class="safety-note">
-          Test mode disabled by default. Pulse-width output reflects verified RA6E2 GPT output only; physical motor rotation is never inferred from PWM alone.
-        </div>
-
-        <div class="motors-4grid">
-          <!-- M1 -->
-          <div class="motor-card" data-motor="M1">
-            <div class="motor-head">
-              <strong>M1 &ndash; FRONT LEFT</strong>
-              <span class="chip mono" id="m1State">DISARMED</span>
+    <!-- Minimal Connection Modal (opened only on clicking LIVE SYSTEM badge) -->
+    <div class="modal-backdrop" id="hwConnModal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="hwModalTitle">
+            <div class="modal-head">
+                <h3 id="hwModalTitle">Hardware Bridge Setup</h3>
+                <button type="button" class="modal-close" id="closeHwModalBtn" aria-label="Close">&times;</button>
             </div>
-            <div class="kv-mini"><span>GPT PWM Channel</span><strong class="mono">GPT4 GTIOC4B (P301/D10)</strong></div>
-            <div class="kv-mini"><span>PWM Frequency</span><strong class="mono" id="m1Freq">50 Hz</strong></div>
-            <div class="kv-mini"><span>Pulse Width</span><strong class="mono" id="m1Pulse">N/A</strong></div>
-            <div class="kv-mini"><span>ESC Initialization</span><strong id="m1Init">N/A</strong></div>
-            <div class="kv-mini"><span>Fault Status</span><strong id="m1Fault">N/A</strong></div>
-            <div class="motor-actions">
-              <button type="button" class="btn-motor-test" data-test-motor="M1" disabled>Test M1 (30s)</button>
-              <span class="timer-readout mono" id="m1Timer">00:30</span>
+            <div class="modal-body">
+                <div class="modal-row">
+                    <label for="serialPortSelect">USB Serial COM Port (RA6E2 / UNO)</label>
+                    <div class="inline-row">
+                        <select id="serialPortSelect">
+                            <option value="">-- Click Scan --</option>
+                        </select>
+                        <button type="button" class="btn-sm" id="btnScanPorts">Scan</button>
+                    </div>
+                    <div class="inline-row">
+                        <select id="serialRoleSelect">
+                            <option value="RA6E2">Renesas RA6E2</option>
+                            <option value="UNO">Arduino UNO</option>
+                        </select>
+                        <select id="serialBaudSelect">
+                            <option value="115200">115200</option>
+                            <option value="9600">9600</option>
+                        </select>
+                        <button type="button" class="btn-sm btn-accent" id="btnConnectSerial">Connect</button>
+                    </div>
+                    <div class="active-ports" id="activeSerialList">No active serial ports.</div>
+                </div>
+
+                <div class="modal-row">
+                    <label for="logFilePathInput">Tail e² studio Debug Log File</label>
+                    <div class="inline-row">
+                        <input type="text" id="logFilePathInput" placeholder="C:\path\to\renesas_debug.log">
+                        <button type="button" class="btn-sm" id="btnAttachLogFile">Attach</button>
+                    </div>
+                </div>
+
+                <div class="modal-row">
+                    <label for="backendUrlInput">Backend URL (for GitHub Pages remote view)</label>
+                    <div class="inline-row">
+                        <input type="text" id="backendUrlInput" placeholder="http://127.0.0.1:8080">
+                        <button type="button" class="btn-sm" id="btnSaveBackendUrl">Save</button>
+                    </div>
+                </div>
             </div>
-          </div>
-
-          <!-- M2 -->
-          <div class="motor-card" data-motor="M2">
-            <div class="motor-head">
-              <strong>M2 &ndash; FRONT RIGHT</strong>
-              <span class="chip mono" id="m2State">DISARMED</span>
-            </div>
-            <div class="kv-mini"><span>GPT PWM Channel</span><strong class="mono">GPT1 GTIOC1A (P409/D5)</strong></div>
-            <div class="kv-mini"><span>PWM Frequency</span><strong class="mono" id="m2Freq">50 Hz</strong></div>
-            <div class="kv-mini"><span>Pulse Width</span><strong class="mono" id="m2Pulse">N/A</strong></div>
-            <div class="kv-mini"><span>ESC Initialization</span><strong id="m2Init">N/A</strong></div>
-            <div class="kv-mini"><span>Fault Status</span><strong id="m2Fault">N/A</strong></div>
-            <div class="motor-actions">
-              <button type="button" class="btn-motor-test" data-test-motor="M2" disabled>Test M2 (30s)</button>
-              <span class="timer-readout mono" id="m2Timer">00:30</span>
-            </div>
-          </div>
-
-          <!-- M3 -->
-          <div class="motor-card" data-motor="M3">
-            <div class="motor-head">
-              <strong>M3 &ndash; REAR RIGHT</strong>
-              <span class="chip mono" id="m3State">DISARMED</span>
-            </div>
-            <div class="kv-mini"><span>GPT PWM Channel</span><strong class="mono">GPT1 GTIOC1B (P408/D3)</strong></div>
-            <div class="kv-mini"><span>PWM Frequency</span><strong class="mono" id="m3Freq">50 Hz</strong></div>
-            <div class="kv-mini"><span>Pulse Width</span><strong class="mono" id="m3Pulse">N/A</strong></div>
-            <div class="kv-mini"><span>ESC Initialization</span><strong id="m3Init">N/A</strong></div>
-            <div class="kv-mini"><span>Fault Status</span><strong id="m3Fault">N/A</strong></div>
-            <div class="motor-actions">
-              <button type="button" class="btn-motor-test" data-test-motor="M3" disabled>Test M3 (30s)</button>
-              <span class="timer-readout mono" id="m3Timer">00:30</span>
-            </div>
-          </div>
-
-          <!-- M4 -->
-          <div class="motor-card" data-motor="M4">
-            <div class="motor-head">
-              <strong>M4 &ndash; REAR LEFT</strong>
-              <span class="chip mono" id="m4State">DISARMED</span>
-            </div>
-            <div class="kv-mini"><span>GPT PWM Channel</span><strong class="mono">GPT2 GTIOC2A (P113/D6)</strong></div>
-            <div class="kv-mini"><span>PWM Frequency</span><strong class="mono" id="m4Freq">50 Hz</strong></div>
-            <div class="kv-mini"><span>Pulse Width</span><strong class="mono" id="m4Pulse">N/A</strong></div>
-            <div class="kv-mini"><span>ESC Initialization</span><strong id="m4Init">N/A</strong></div>
-            <div class="kv-mini"><span>Fault Status</span><strong id="m4Fault">N/A</strong></div>
-            <div class="motor-actions">
-              <button type="button" class="btn-motor-test" data-test-motor="M4" disabled>Test M4 (30s)</button>
-              <span class="timer-readout mono" id="m4Timer">00:30</span>
-            </div>
-          </div>
         </div>
-      </section>
-
-      <!-- ====================================================================
-           SECTION F: SYSTEM HEALTH
-           ==================================================================== -->
-      <section class="panel panel-health" aria-labelledby="secFHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION F</span>
-            <h2 id="secFHeading" class="panel-title">SYSTEM HEALTH &amp; HARDWARE DIAGNOSTICS</h2>
-          </div>
-          <span class="meta-tag mono">NO FABRICATED READINGS</span>
-        </div>
-
-        <div class="kv-grid-2">
-          <div class="kv-box"><span>RA6E2 Controller Status</span><strong id="hlthRa6e2">DISCONNECTED</strong></div>
-          <div class="kv-box"><span>NRF24 Radio Status</span><strong id="hlthNrf24">N/A</strong></div>
-          <div class="kv-box"><span>GPS Module Status</span><strong id="hlthGps">N/A</strong></div>
-          <div class="kv-box"><span>HW-290 / MPU6050 Status</span><strong id="hlthSensor">N/A</strong></div>
-          <div class="kv-box"><span>Power Rail Voltage</span><strong id="hlthPower" class="mono">N/A (No ADC Sensor)</strong></div>
-          <div class="kv-box"><span>Firmware Uptime</span><strong id="hlthUptime" class="mono">N/A</strong></div>
-          <div class="kv-box"><span>Communication Errors</span><strong id="hlthCommErrs" class="mono">0</strong></div>
-          <div class="kv-box"><span>Recovery Events</span><strong id="hlthRecoveries" class="mono">0</strong></div>
-        </div>
-      </section>
-
-      <!-- ====================================================================
-           SECTION 9: TIMESTAMPED EVENT HISTORY
-           ==================================================================== -->
-      <section class="panel panel-history" aria-labelledby="secHistoryHeading">
-        <div class="panel-head">
-          <div>
-            <span class="sec-code">SECTION G</span>
-            <h2 id="secHistoryHeading" class="panel-title">TIMESTAMPED EVENT HISTORY</h2>
-          </div>
-          <button type="button" class="btn-xs" id="btnClearEvents">Clear History</button>
-        </div>
-
-        <div class="table-wrap">
-          <table class="event-table">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Source</th>
-                <th>Event</th>
-                <th>Message</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="eventHistoryBody">
-              <tr class="empty-row">
-                <td colspan="5">No live hardware events recorded yet.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- ======================================================================
-       HARDWARE CONNECTION MODAL (SERIAL COM / LOG FILE / TCP 5000)
-       ====================================================================== -->
-  <div class="modal-backdrop" id="hwConnModal" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="hwModalTitle">
-      <div class="modal-header">
-        <h2 id="hwModalTitle">Real Hardware Debug &amp; Serial Connection</h2>
-        <button type="button" class="modal-close" id="closeHwModalBtn" aria-label="Close">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p class="modal-note">
-          Connect to your real Renesas RA6E2 debug/UART port, Arduino UNO transmitter COM port, or DA16600 TCP 5000 bridge.
-          When disconnected, no fake logs or telemetry are generated.
-        </p>
-
-        <div class="conn-section">
-          <div class="conn-row-head">
-            <strong>USB Serial Port (PySerial)</strong>
-            <button type="button" class="btn-xs" id="btnScanPorts">Scan COM Ports</button>
-          </div>
-          <div class="conn-form-grid">
-            <select id="serialPortSelect">
-              <option value="">Click Scan COM Ports...</option>
-            </select>
-            <select id="serialRoleSelect">
-              <option value="ra6e2">Renesas RA6E2 Debug/UART</option>
-              <option value="arduino_uno">Arduino UNO SOS TX</option>
-            </select>
-            <select id="serialBaudSelect">
-              <option value="115200">115200 baud</option>
-              <option value="9600">9600 baud</option>
-            </select>
-            <button type="button" class="btn-tech" id="btnConnectSerial">Connect COM</button>
-          </div>
-          <div id="activeSerialList" class="active-links-list mono"></div>
-        </div>
-
-        <div class="conn-section">
-          <div class="conn-row-head">
-            <strong>Live Log File Tail (e.g. J-Link RTT / e2 studio console capture)</strong>
-          </div>
-          <div class="conn-form-row">
-            <input type="text" id="logFilePathInput" class="mono" placeholder="D:\path\to\ra6e2_debug.log" />
-            <button type="button" class="btn-tech" id="btnAttachLogFile">Tail Log</button>
-          </div>
-        </div>
-
-        <div class="conn-section">
-          <div class="conn-row-head">
-            <strong>Backend Base URL (Optional for GitHub Pages)</strong>
-          </div>
-          <div class="conn-form-row">
-            <input type="url" id="backendUrlInput" class="mono" placeholder="http://127.0.0.1:8080" />
-            <button type="button" class="btn-tech" id="btnSaveBackendUrl">Save URL</button>
-          </div>
-        </div>
-      </div>
     </div>
-  </div>
 
-  <script src="js/api-client.js"></script>
-  <script src="js/app.js"></script>
+    <script src="js/api-client.js"></script>
+    <script src="js/app.js"></script>
 </body>
 </html>

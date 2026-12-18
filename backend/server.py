@@ -39,6 +39,8 @@ VALID_SOS_CODES: Dict[int, str] = {
 }
 
 MOTOR_CMD_MAP: Dict[str, str] = {
+    "NEXT": "TEST_NEXT_MOTOR",
+    "SEQ": "TEST_SEQ_30S",
     "M1": "MOTOR_TEST_M1",
     "M2": "MOTOR_TEST_M2",
     "M3": "MOTOR_TEST_M3",
@@ -54,11 +56,25 @@ def utc_hms() -> str:
 def classify_log(line: str) -> Dict[str, Any]:
     upper = line.upper()
     level = "INFO"
-    if "[ERROR]" in upper or "FAIL" in upper or "INVALID" in upper or "EMERGENCY MOTOR SHUTDOWN" in upper or "FAULT" in upper:
+    if (
+        "[ERROR]" in upper
+        or "FAIL" in upper
+        or "INVALID" in upper
+        or "EMERGENCY MOTOR SHUTDOWN" in upper
+        or "[SOS] EMERGENCY" in upper
+        or "FAULT" in upper
+    ):
         level = "ERROR"
     elif "[WARN]" in upper or "WARNING" in upper or "TIMEOUT" in upper or "STALE" in upper:
         level = "WARNING"
-    elif "[PASS]" in upper or "SUCCESS" in upper or "RECEIVED" in upper or "VALID ACK" in upper or "READY" in upper:
+    elif (
+        "[PASS]" in upper
+        or " PASS" in upper
+        or "SUCCESS" in upper
+        or "RECEIVED" in upper
+        or "VALID ACK" in upper
+        or "READY" in upper
+    ):
         level = "SUCCESS"
 
     tags: List[str] = []
@@ -148,10 +164,19 @@ class CommandCenterState:
                 "armed": False,
                 "estop": False,
                 "freq_hz": 50,
-                "M1": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
-                "M2": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
-                "M3": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
-                "M4": {"pulse_us": None, "init": "N/A", "state": "DISARMED", "fault": "N/A"},
+                "diag_state": "READY",
+                "active_motor": 0,
+                "next_motor": 1,
+                "remaining_s": 0,
+                "M1": {"name": "M1 FRONT LEFT",  "gpt": "GPT4 P301/D10", "pulse_us": None, "init": "N/A", "gpt_status": "N/A", "state": "DISARMED", "test_status": "READY", "remaining_s": None, "fault": "NONE"},
+                "M2": {"name": "M2 FRONT RIGHT", "gpt": "GPT1A P409/D5", "pulse_us": None, "init": "N/A", "gpt_status": "N/A", "state": "DISARMED", "test_status": "READY", "remaining_s": None, "fault": "NONE"},
+                "M3": {"name": "M3 REAR RIGHT",  "gpt": "GPT1B P408/D3", "pulse_us": None, "init": "N/A", "gpt_status": "N/A", "state": "DISARMED", "test_status": "READY", "remaining_s": None, "fault": "NONE"},
+                "M4": {"name": "M4 REAR LEFT",   "gpt": "GPT2A P113/D6", "pulse_us": None, "init": "N/A", "gpt_status": "N/A", "state": "DISARMED", "test_status": "READY", "remaining_s": None, "fault": "NONE"},
+            },
+            "flight_demo": {
+                "state": "READY",
+                "dir": "NONE",
+                "remaining_s": 0,
             },
             "health": {
                 "ra6e2": "DISCONNECTED",
@@ -274,11 +299,16 @@ class CommandCenterState:
 
         # 2. Parse genuine RA6E2 / Arduino debug text line
         with self._lock:
+            self._pending_rf_pulse = False
             log_entry = self._push_log_locked(source, line)
             ev_out = self._extract_text_telemetry_locked(source, line)
+            emit_rf_pulse = bool(getattr(self, "_pending_rf_pulse", False))
+            self._pending_rf_pulse = False
             snap_state = json.loads(json.dumps(self._state))
 
         self.broadcast({"type": "log", "entry": log_entry})
+        if emit_rf_pulse:
+            self.broadcast({"type": "rf_pulse"})
         if ev_out:
             self.broadcast({"type": "event", "entry": ev_out})
         self.broadcast({"type": "state", "state": snap_state})
@@ -296,6 +326,31 @@ class CommandCenterState:
             self._state["console_meta"]["clocks"] = line.split("Clocks:", 1)[-1].strip()
         elif "RX FIFO STATUS" in upper:
             self._state["console_meta"]["rx_fifo"] = line.split(":", 1)[-1].strip()
+        elif "[RX] CODE:" in upper:
+            m_code = re.search(r"CODE:\s*(\d+)", upper)
+            if m_code:
+                code_val = int(m_code.group(1))
+                self._state["sos"]["code"] = code_val
+                self._state["console_meta"]["last_payload"] = f"CODE: {code_val}"
+        elif "[NRF24] PACKET RECEIVED" in upper:
+            self._state["sos"]["ra6e2_received"] = True
+            self._state["sos"]["rx_result"] = "PACKET RECEIVED"
+            self._state["sos"]["timestamp"] = ts
+            self._state["rf"]["last_rx_time"] = ts
+            self._state["rf"]["rx_total"] = (self._state["rf"]["rx_total"] or 0) + 1
+            self._pending_rf_pulse = True
+        elif "[VALIDATION] PASS" in upper:
+            self._state["console_meta"]["validation"] = "PASS"
+            self._state["sos"]["payload_decoded"] = True
+            self._state["sos"]["validation_result"] = "PASS"
+        elif "[SOS]" in upper and any(k in upper for k in ("EMERGENCY", "MEDICINE", "FOOD")):
+            for code_i, name_i in VALID_SOS_CODES.items():
+                if name_i in upper:
+                    self._state["sos"]["code"] = code_i
+                    self._state["sos"]["message"] = name_i
+                    self._state["sos"]["timestamp"] = ts
+                    self._state["console_meta"]["decoded"] = name_i
+                    break
         elif "[CHECK_RF]" in upper:
             self._state["health"]["nrf24"] = "PASS" if "VER=PASS" in upper else "FAIL"
             m_fifo = re.search(r"FIFO=0x[0-9A-F]+", upper)
@@ -335,6 +390,103 @@ class CommandCenterState:
                     self._state["rf"]["failed_tx"] = 0
                 self._state["rf"]["failed_tx"] += 1
             ev_out = self._push_event_locked("ARDUINO_UNO", "RF_TX", line, "SENT")
+        elif "[RA6E2] MOTOR CONTROLLER INITIALIZED" in upper:
+            self._state["motors"]["diag_state"] = "READY"
+            self._state["motors"]["active_motor"] = 0
+            self._state["motors"]["next_motor"] = 1
+            self._state["motors"]["remaining_s"] = 0
+            for mk in ["M1", "M2", "M3", "M4"]:
+                self._state["motors"][mk]["init"] = "INITIALIZED"
+                self._state["motors"][mk]["test_status"] = "READY"
+                self._state["motors"][mk]["remaining_s"] = None
+                self._state["motors"][mk]["fault"] = "NONE"
+            ev_out = self._push_event_locked("RA6E2", "MOTOR_INIT", "Motor controller initialized", "READY")
+        elif "[GPT] MOTOR " in upper and "READY" in upper:
+            m_gpt = re.search(r"MOTOR\s+([1-4])\s+(?:PWM\s+)?READY", upper)
+            if m_gpt:
+                mk = f"M{m_gpt.group(1)}"
+                self._state["motors"][mk]["gpt_status"] = "50 Hz READY"
+        elif "[FLIGHT DEMO]" in upper:
+            m_cmd = re.search(r"\[FLIGHT DEMO\]\s*(UP|DOWN|RIGHT|LEFT)\s+COMMAND", upper)
+            if m_cmd:
+                self._state["flight_demo"]["state"] = "SIMULATION MODE"
+                self._state["flight_demo"]["dir"] = m_cmd.group(1)
+                self._state["flight_demo"]["remaining_s"] = 30
+                ev_out = self._push_event_locked("RA6E2", "FLIGHT_DEMO", f"{m_cmd.group(1)} simulation (30s)", "SIMULATION")
+            elif "SIMULATION MODE" in upper:
+                m_dir = re.search(r"DIR=(UP|DOWN|RIGHT|LEFT)", upper)
+                m_rem = re.search(r"REMAINING=(\d+)\s*S", upper)
+                self._state["flight_demo"]["state"] = "SIMULATION MODE"
+                if m_dir:
+                    self._state["flight_demo"]["dir"] = m_dir.group(1)
+                if m_rem:
+                    self._state["flight_demo"]["remaining_s"] = int(m_rem.group(1))
+            elif "SIMULATION COMPLETED" in upper:
+                self._state["flight_demo"]["state"] = "COMPLETED"
+                self._state["flight_demo"]["remaining_s"] = 0
+                ev_out = self._push_event_locked("RA6E2", "FLIGHT_DEMO", "Direction simulation completed", "COMPLETED")
+            elif "SIMULATION STOPPED" in upper:
+                self._state["flight_demo"]["state"] = "STOPPED"
+                self._state["flight_demo"]["remaining_s"] = 0
+                ev_out = self._push_event_locked("RA6E2", "FLIGHT_DEMO", "Direction simulation stopped", "STOPPED")
+            elif "BLOCKED" in upper:
+                self._state["flight_demo"]["state"] = "FAULT"
+                self._state["flight_demo"]["remaining_s"] = 0
+        elif "[MOTOR TEST] MOTOR " in upper:
+            m_num = re.search(r"\[MOTOR TEST\]\s*MOTOR\s+([1-4])\s+([A-Z _]+)", upper)
+            if m_num:
+                n_idx = int(m_num.group(1))
+                mk = f"M{n_idx}"
+                action = m_num.group(2).strip()
+                if action.startswith("STARTED"):
+                    self._state["motors"]["diag_state"] = "TESTING"
+                    self._state["motors"]["active_motor"] = n_idx
+                    self._state["motors"]["remaining_s"] = 30
+                    self._state["motors"][mk]["test_status"] = "TESTING"
+                    self._state["motors"][mk]["gpt_status"] = "PWM ACTIVE"
+                    self._state["motors"][mk]["remaining_s"] = 30
+                    ev_out = self._push_event_locked("RA6E2", "MOTOR_TEST", f"{mk} started (30s)", "TESTING")
+                elif "PWM ACTIVE" in action:
+                    self._state["motors"]["diag_state"] = "TESTING"
+                    self._state["motors"]["active_motor"] = n_idx
+                    m_rem = re.search(r"REMAINING=(\d+)\s*S", upper)
+                    m_pls = re.search(r"PULSE=(\d+)\s*US", upper)
+                    rem_v = int(m_rem.group(1)) if m_rem else self._state["motors"][mk].get("remaining_s")
+                    pls_v = int(m_pls.group(1)) if m_pls else None
+                    self._state["motors"]["remaining_s"] = rem_v if rem_v is not None else 0
+                    self._state["motors"][mk]["test_status"] = "TESTING"
+                    self._state["motors"][mk]["remaining_s"] = rem_v
+                    if pls_v is not None:
+                        self._state["motors"][mk]["pulse_us"] = pls_v
+                        self._state["motors"][mk]["gpt_status"] = f"{pls_v} us @ 50Hz"
+                elif action.startswith("COMPLETED"):
+                    self._state["motors"]["diag_state"] = "COMPLETED"
+                    self._state["motors"]["next_motor"] = (n_idx % 4) + 1
+                    self._state["motors"][mk]["test_status"] = "COMPLETED"
+                    self._state["motors"][mk]["remaining_s"] = 0
+                    self._state["motors"][mk]["pulse_us"] = 1000
+                    self._state["motors"][mk]["gpt_status"] = "1000 us SAFE"
+                    ev_out = self._push_event_locked("RA6E2", "MOTOR_TEST", f"{mk} 30s test completed", "COMPLETED")
+                elif action.startswith("STOPPED"):
+                    if self._state["motors"][mk]["test_status"] not in ("COMPLETED", "FAULT"):
+                        self._state["motors"][mk]["test_status"] = "STOPPED"
+                        self._state["motors"]["diag_state"] = "STOPPED"
+                    self._state["motors"]["active_motor"] = 0
+                    self._state["motors"]["remaining_s"] = 0
+                    self._state["motors"][mk]["remaining_s"] = 0
+                    self._state["motors"][mk]["pulse_us"] = 1000
+                    self._state["motors"][mk]["gpt_status"] = "1000 us SAFE"
+                    ev_out = self._push_event_locked("RA6E2", "MOTOR_TEST", f"{mk} stopped (safe idle)", "STOPPED")
+                elif action.startswith("FAULT"):
+                    self._state["motors"]["diag_state"] = "FAULT"
+                    self._state["motors"]["active_motor"] = 0
+                    self._state["motors"]["remaining_s"] = 0
+                    self._state["motors"][mk]["test_status"] = "FAULT"
+                    self._state["motors"][mk]["remaining_s"] = 0
+                    self._state["motors"][mk]["fault"] = "FAULT"
+        elif "[ESC] TEST BLOCKED" in upper:
+            self._state["motors"]["diag_state"] = "STOPPED"
+            ev_out = self._push_event_locked("RA6E2", "MOTOR_BLOCKED", line, "LOCKED")
         elif "[ESC]" in upper and "M1=" in upper:
             m_en = "ENABLE=1" in upper
             m_arm = "ARMED=1" in upper
@@ -346,14 +498,19 @@ class CommandCenterState:
                 mm = re.search(rf"M{idx}=(\d+)", upper)
                 if mm:
                     self._state["motors"][mk]["pulse_us"] = int(mm.group(1))
-                self._state["motors"][mk]["init"] = "ENABLED" if m_en else "DISABLED_SAFE"
+                self._state["motors"][mk]["init"] = "ENABLED" if m_en else "LOCKED (0)"
                 self._state["motors"][mk]["state"] = "ESTOP" if m_est else ("ARMED" if m_arm else "DISARMED")
             ev_out = self._push_event_locked("RA6E2", "MOTOR_STATUS", line, "OK")
-        elif "EMERGENCY MOTOR SHUTDOWN" in upper:
+        elif "EMERGENCY MOTOR SHUTDOWN" in upper or "HARDWARE EMERGENCY STOP" in upper:
             self._state["motors"]["estop"] = True
             self._state["motors"]["armed"] = False
+            self._state["motors"]["diag_state"] = "FAULT"
+            self._state["motors"]["active_motor"] = 0
+            self._state["motors"]["remaining_s"] = 0
             for mk in ["M1", "M2", "M3", "M4"]:
                 self._state["motors"][mk]["state"] = "ESTOP"
+                self._state["motors"][mk]["test_status"] = "FAULT"
+                self._state["motors"][mk]["remaining_s"] = 0
                 self._state["motors"][mk]["fault"] = line[:48]
             ev_out = self._push_event_locked("RA6E2", "MOTOR_FAULT", line, "ESTOP")
         elif "UPTIME" in upper and "MS" in upper:
@@ -475,11 +632,42 @@ class CommandCenterState:
                 esc_str = str(uav.get("esc_status") or "N/A")
                 self._state["motors"]["outputs_enabled"] = outputs_en
                 self._state["motors"]["armed"] = armed
-                for idx, mk in enumerate(["M1", "M2", "M3", "M4"]):
-                    self._state["motors"][mk]["init"] = esc_str
-                    self._state["motors"][mk]["state"] = "ARMED" if armed else "DISARMED"
-                    if idx == 0 and isinstance(nav.get("m1_hw_us"), int):
-                        self._state["motors"][mk]["pulse_us"] = nav["m1_hw_us"]
+                mdiag = obj.get("motor_diag") if isinstance(obj.get("motor_diag"), dict) else {}
+                if mdiag:
+                    d_phase = str(mdiag.get("phase") or "READY")
+                    act_m = int(mdiag.get("active_motor") or 0)
+                    nxt_m = int(mdiag.get("next_motor") or 1)
+                    rem_s = int(mdiag.get("remaining_s") or 0)
+                    hw_list = mdiag.get("hw_us") if isinstance(mdiag.get("hw_us"), list) else []
+                    st_list = mdiag.get("states") if isinstance(mdiag.get("states"), list) else []
+                    fault_val = str(mdiag.get("fault") or "NONE")
+                    self._state["motors"]["diag_state"] = d_phase
+                    self._state["motors"]["active_motor"] = act_m
+                    self._state["motors"]["next_motor"] = nxt_m
+                    self._state["motors"]["remaining_s"] = rem_s
+                    self._state["motors"]["estop"] = (d_phase == "FAULT")
+                    for idx, mk in enumerate(["M1", "M2", "M3", "M4"]):
+                        self._state["motors"][mk]["init"] = esc_str
+                        self._state["motors"][mk]["state"] = "ARMED" if armed else "DISARMED"
+                        if idx < len(hw_list):
+                            self._state["motors"][mk]["pulse_us"] = hw_list[idx]
+                            self._state["motors"][mk]["gpt_status"] = f"{hw_list[idx]} us @ 50Hz"
+                        if idx < len(st_list):
+                            self._state["motors"][mk]["test_status"] = str(st_list[idx])
+                        self._state["motors"][mk]["remaining_s"] = rem_s if act_m == (idx + 1) else 0
+                        self._state["motors"][mk]["fault"] = fault_val
+                else:
+                    for idx, mk in enumerate(["M1", "M2", "M3", "M4"]):
+                        self._state["motors"][mk]["init"] = esc_str
+                        self._state["motors"][mk]["state"] = "ARMED" if armed else "DISARMED"
+                        if idx == 0 and isinstance(nav.get("m1_hw_us"), int):
+                            self._state["motors"][mk]["pulse_us"] = nav["m1_hw_us"]
+
+                fd = obj.get("flight_demo") if isinstance(obj.get("flight_demo"), dict) else {}
+                if fd:
+                    self._state["flight_demo"]["state"] = str(fd.get("state") or "READY")
+                    self._state["flight_demo"]["dir"] = str(fd.get("dir") or "NONE")
+                    self._state["flight_demo"]["remaining_s"] = int(fd.get("remaining_s") or 0)
 
                 log_entry = self._push_log_locked(source, raw_line, "INFO", ["NRF24"] if hw.get("nrf24_initialized") else [])
 
@@ -510,7 +698,7 @@ class CommandCenterState:
         with self._lock:
             # Prefer RA6E2 serial link if open, else TCP 5000
             for port, info in self._serial_links.items():
-                if info["role"] == "ra6e2":
+                if str(info.get("role", "")).lower() == "ra6e2":
                     try:
                         info["ser"].write(line)
                         return True
@@ -821,6 +1009,18 @@ def create_app(state: CommandCenterState) -> Flask:
         sent = state.send_command_to_ra6e2("EMERGENCY_STOP")
         state.ingest_line("ESC_BENCH", "[MOTOR] EMERGENCY_STOP triggered from Command Center")
         return jsonify({"status": "estop_sent" if sent else "estop_logged_offline", "sent_to_hw": sent})
+
+    @app.route("/api/demo/direction", methods=["POST"])
+    def api_demo_direction():
+        body = request.get_json(silent=True) or {}
+        direction = str(body.get("direction") or "").strip().upper()
+        if direction not in ("UP", "DOWN", "RIGHT", "LEFT", "STOP"):
+            return jsonify({"error": "Invalid direction; expected UP, DOWN, RIGHT, LEFT, or STOP"}), 400
+        cmd = f"DEMO_{direction}"
+        if not state.send_command_to_ra6e2(cmd):
+            return jsonify({"error": "RA6E2 not connected via Serial or TCP 5000"}), 503
+        state.ingest_line("FLIGHT_DEMO", f"[DEMO TX] Dispatched {cmd} to RA6E2")
+        return jsonify({"status": "dispatched", "command": cmd})
 
     return app
 

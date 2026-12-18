@@ -171,6 +171,13 @@
             });
         }
 
+        sendDirectionDemo(direction) {
+            return this.request("/api/demo/direction", {
+                method: "POST",
+                body: { direction: String(direction || "").toUpperCase() },
+            });
+        }
+
         connectWebSocket() {
             if (this.reconnectTimer) {
                 clearTimeout(this.reconnectTimer);
