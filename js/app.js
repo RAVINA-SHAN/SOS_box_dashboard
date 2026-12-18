@@ -1,5 +1,5 @@
 /**
- * RESQ-UAV COMMAND CENTER — Minimal Real-Time Frontend
+ * RESQ-UAV COMMAND CENTER — Sidebar View-Switching + Real-Time Frontend
  * Zero simulated logs, zero fake telemetry, event-driven RF wave animation.
  */
 (function () {
@@ -12,6 +12,7 @@
         appState: null,
         logs: [],
         rfTimer: null,
+        activeView: "overview",
     };
 
     const $ = (id) => document.getElementById(id);
@@ -48,6 +49,25 @@
         }, 1800);
     }
 
+    function switchView(viewName) {
+        const allowed = ["overview", "sos", "motors", "console"];
+        const target = allowed.includes(viewName) ? viewName : "overview";
+        store.activeView = target;
+
+        const wsArea = $("workspaceArea");
+        if (wsArea) wsArea.setAttribute("data-active-view", target);
+
+        document.querySelectorAll("[data-view-tab]").forEach((btn) => {
+            const isMatch = btn.getAttribute("data-view-tab") === target;
+            btn.classList.toggle("is-active", isMatch);
+        });
+
+        if (target === "console") {
+            const term = $("debugTerminal");
+            if (term) term.scrollTop = term.scrollHeight;
+        }
+    }
+
     function renderHeader() {
         const pill = $("liveSystemPill");
         const stateText = $("liveSystemState");
@@ -70,7 +90,7 @@
         const mode = store.appState.connection_mode || "DISCONNECTED";
         if (mode === "DISCONNECTED") {
             pill.setAttribute("data-state", "warn");
-            stateText.textContent = "DISCONNECTED (CLICK TO LINK)";
+            stateText.textContent = "DISCONNECTED";
             setPillState(consoleTag, "disconnected", "DISCONNECTED");
         } else {
             pill.setAttribute("data-state", "ok");
@@ -96,14 +116,12 @@
         const sources = st.sources || {};
         const hasUnoSerial = (sources.serial_ports || []).some((p) => p.role === "UNO");
 
-        // Transmitter card
         if (hasUnoSerial || sos.tx_attempted || sos.ra6e2_received) {
             setPillState(txEl, "ok", "Connected");
         } else {
             setPillState(txEl, "warn", "Standby");
         }
 
-        // Wireless Link card
         if (sos.hw_ack === true) {
             setPillState(linkEl, "ok", "ACK OK");
         } else if (sos.hw_ack === false) {
@@ -114,7 +132,6 @@
             setPillState(linkEl, "warn", "ACK Status: N/A");
         }
 
-        // Receiver card
         if (sos.ra6e2_received) {
             setPillState(rxEl, "ok", "Packet Received");
         } else {
@@ -150,7 +167,6 @@
         raCard.setAttribute("data-state", sos.ra6e2_received ? "ok" : "idle");
         tsEl.textContent = sos.timestamp && sos.timestamp !== "N/A" ? sos.timestamp : "LISTENING";
 
-        // LAST MESSAGE
         const rawMsg = (sos.message || "N/A").toUpperCase();
         msgEl.className = "metric-value";
         if (rawMsg === "EMERGENCY") {
@@ -167,11 +183,9 @@
             msgEl.textContent = rawMsg;
         }
 
-        // Message code
         codeEl.textContent =
             sos.code !== null && sos.code !== undefined ? String(sos.code) : "N/A";
 
-        // Packet validity
         const valText =
             sos.validation_result && sos.validation_result !== "N/A"
                 ? sos.validation_result
@@ -186,7 +200,6 @@
         }
         valEl.textContent = valText;
 
-        // ACK status
         ackEl.className = "metric-value";
         if (sos.hw_ack === true) {
             ackEl.classList.add("text-ok");
@@ -207,51 +220,22 @@
         const pktsEl = $("dbgPackets");
         const valEl = $("dbgValidation");
         const motorStatusEl = $("motorDefaultStatus");
-        const overallBadge = $("motorDiagOverallState");
-        const startBtn = $("btnStartNextMotor");
-        const propsChk = $("propsRemovedChk");
 
-        const hwUp = isHardwareConnected() && Boolean(st);
-
-        if (!hwUp) {
+        if (!st) {
             fifoEl.textContent = "N/A";
             pktsEl.textContent = "N/A";
             valEl.className = "kv-val";
             valEl.textContent = "N/A";
-            if (overallBadge) {
-                overallBadge.setAttribute("data-state", "idle");
-                overallBadge.textContent = "READY";
-            }
-            [1, 2, 3, 4].forEach((n) => {
-                const chip = $(`escChipM${n}`);
-                if (chip) chip.setAttribute("data-state", "idle");
-                const eEl = $(`m${n}Esc`);
-                const gEl = $(`m${n}Gpt`);
-                const sEl = $(`m${n}State`);
-                const tEl = $(`m${n}Timer`);
-                if (eEl) eEl.textContent = "DISARMED";
-                if (gEl) gEl.textContent = "N/A";
-                if (sEl) sEl.textContent = "READY";
-                if (tEl) tEl.textContent = "--";
+            ["M1", "M2", "M3", "M4"].forEach((m) => {
+                const chip = $(`escChip${m}`);
+                if (chip) {
+                    chip.setAttribute("data-state", "idle");
+                    const sm = chip.querySelector("small");
+                    if (sm) sm.textContent = "DISARMED";
+                }
             });
-            if (startBtn) {
-                startBtn.disabled = true;
-                startBtn.textContent = "START NEXT MOTOR TEST";
-            }
             motorStatusEl.setAttribute("data-state", "ok");
             motorStatusEl.textContent = "Default: TEST DISABLED";
-            const fdBadge = $("flightDemoStateBadge");
-            const fdDirEl = $("flightDemoDir");
-            const fdStatusEl = $("flightDemoStatus");
-            const fdTimerEl = $("flightDemoTimer");
-            if (fdBadge) fdBadge.textContent = "SIMULATION MODE · READY";
-            if (fdDirEl) fdDirEl.textContent = "NONE";
-            if (fdStatusEl) fdStatusEl.textContent = "READY";
-            if (fdTimerEl) fdTimerEl.textContent = "--";
-            document.querySelectorAll(".dir-btn").forEach((btn) => {
-                btn.disabled = true;
-                btn.setAttribute("data-active", "false");
-            });
             return;
         }
 
@@ -281,97 +265,35 @@
         }
         valEl.textContent = valStr;
 
-        const diagPhase = String(motors.diag_state || "READY").toUpperCase();
-        const activeMotor = Number(motors.active_motor || 0);
-        const nextMotor = Number(motors.next_motor || 1);
-
-        if (overallBadge) {
-            overallBadge.textContent = diagPhase;
-        }
-
         let anyRunning = false;
-        [1, 2, 3, 4].forEach((n) => {
-            const mk = `M${n}`;
-            const chip = $(`escChip${mk}`);
-            const info = motors[mk] || {};
-            const stText = String(info.test_status || "READY").toUpperCase();
-            const escTxt = info.state || info.init || "DISARMED";
-            const gptTxt = info.gpt_status && info.gpt_status !== "N/A"
-                ? info.gpt_status
-                : (typeof info.pulse_us === "number" ? `${info.pulse_us} us` : "N/A");
-            const remVal = typeof info.remaining_s === "number" && (stText === "TESTING" || activeMotor === n)
-                ? `${info.remaining_s}s`
-                : (stText === "COMPLETED" ? "0s" : "--");
+        ["M1", "M2", "M3", "M4"].forEach((m) => {
+            const chip = $(`escChip${m}`);
+            const info = motors[m] || {};
+            const stText = info.state || "DISARMED";
+            if (!chip) return;
+            const sm = chip.querySelector("small");
+            if (sm) sm.textContent = stText;
 
-            const eEl = $(`m${n}Esc`);
-            const gEl = $(`m${n}Gpt`);
-            const sEl = $(`m${n}State`);
-            const tEl = $(`m${n}Timer`);
-            if (eEl) eEl.textContent = escTxt;
-            if (gEl) gEl.textContent = gptTxt;
-            if (sEl) sEl.textContent = stText;
-            if (tEl) tEl.textContent = remVal;
-
-            if (chip) {
-                if (stText === "FAULT" || escTxt === "ESTOP") {
-                    chip.setAttribute("data-state", "err");
-                } else if (stText === "TESTING") {
-                    chip.setAttribute("data-state", "warn");
-                    anyRunning = true;
-                } else if (stText === "COMPLETED") {
-                    chip.setAttribute("data-state", "ok");
-                } else {
-                    chip.setAttribute("data-state", "idle");
-                }
+            if (stText === "ESTOP") {
+                chip.setAttribute("data-state", "err");
+            } else if (stText !== "DISARMED") {
+                chip.setAttribute("data-state", "warn");
+                anyRunning = true;
+            } else {
+                chip.setAttribute("data-state", "idle");
             }
         });
 
-        if (startBtn) {
-            const propsOk = Boolean(propsChk && propsChk.checked);
-            startBtn.disabled = !propsOk || anyRunning || Boolean(motors.estop);
-            startBtn.textContent = anyRunning
-                ? `TESTING M${activeMotor}...`
-                : `START NEXT MOTOR TEST (M${nextMotor})`;
-        }
-
-        if (motors.estop || diagPhase === "FAULT") {
+        if (motors.estop) {
             motorStatusEl.setAttribute("data-state", "err");
-            motorStatusEl.textContent = "FAULT / EMERGENCY STOP ACTIVE";
-        } else if (anyRunning || motors.outputs_enabled || motors.armed) {
+            motorStatusEl.textContent = "EMERGENCY STOP ACTIVE";
+        } else if (motors.outputs_enabled || motors.armed || anyRunning) {
             motorStatusEl.setAttribute("data-state", "warn");
-            motorStatusEl.textContent = anyRunning ? `TESTING M${activeMotor} (PWM ACTIVE)` : "ESC ARMED / READY";
-        } else if (diagPhase === "COMPLETED") {
-            motorStatusEl.setAttribute("data-state", "ok");
-            motorStatusEl.textContent = "TEST COMPLETED (SAFE IDLE)";
-        } else if (diagPhase === "STOPPED") {
-            motorStatusEl.setAttribute("data-state", "ok");
-            motorStatusEl.textContent = "STOPPED (1000 US SAFE IDLE)";
+            motorStatusEl.textContent = "TEST / OUTPUT ACTIVE";
         } else {
             motorStatusEl.setAttribute("data-state", "ok");
             motorStatusEl.textContent = "Default: TEST DISABLED";
         }
-
-        const fd = st.flight_demo || {};
-        const fdState = String(fd.state || "READY").toUpperCase();
-        const fdDir = String(fd.dir || "NONE").toUpperCase();
-        const fdRem = typeof fd.remaining_s === "number" && fdState === "SIMULATION MODE"
-            ? `${fd.remaining_s}s`
-            : (fdState === "COMPLETED" ? "0s" : "--");
-        const fdBadge = $("flightDemoStateBadge");
-        const fdDirEl = $("flightDemoDir");
-        const fdStatusEl = $("flightDemoStatus");
-        const fdTimerEl = $("flightDemoTimer");
-
-        if (fdBadge) fdBadge.textContent = fdState === "SIMULATION MODE" ? "SIMULATION MODE" : `SIMULATION MODE · ${fdState}`;
-        if (fdDirEl) fdDirEl.textContent = fdDir;
-        if (fdStatusEl) fdStatusEl.textContent = fdState;
-        if (fdTimerEl) fdTimerEl.textContent = fdRem;
-
-        document.querySelectorAll(".dir-btn").forEach((btn) => {
-            const bDir = String(btn.getAttribute("data-dir") || "").toUpperCase();
-            btn.disabled = !hwUp || Boolean(motors.estop);
-            btn.setAttribute("data-active", fdState === "SIMULATION MODE" && fdDir === bDir ? "true" : "false");
-        });
     }
 
     function renderConsole() {
@@ -494,19 +416,30 @@
         }
     }
 
-    function bindModal() {
+    async function openModal() {
+        const modal = $("hwConnModal");
+        if (!modal) return;
+        const inp = $("backendUrlInput");
+        if (inp) inp.value = api.getSavedBackendUrl();
+        modal.hidden = false;
+        await scanPorts();
+    }
+
+    function bindUi() {
+        document.querySelectorAll("[data-view-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                switchView(btn.getAttribute("data-view-tab"));
+            });
+        });
+
         const modal = $("hwConnModal");
         const pill = $("liveSystemPill");
+        const sideBtn = $("openHwModalBtn");
         const closeBtn = $("closeHwModalBtn");
 
-        if (pill && modal) {
-            pill.addEventListener("click", async () => {
-                const inp = $("backendUrlInput");
-                if (inp) inp.value = api.getSavedBackendUrl();
-                modal.hidden = false;
-                await scanPorts();
-            });
-        }
+        if (pill) pill.addEventListener("click", openModal);
+        if (sideBtn) sideBtn.addEventListener("click", openModal);
+
         if (closeBtn && modal) {
             closeBtn.addEventListener("click", () => {
                 modal.hidden = true;
@@ -532,7 +465,7 @@
                     await api.connectSerial(port, baud, role);
                     await refreshSnapshot();
                 } catch (_) {
-                    /* status reflected in active list / console */
+                    /* status reflected in active list */
                 }
             });
         }
@@ -562,76 +495,9 @@
         }
     }
 
-    function bindMotorControls() {
-        const propsChk = $("propsRemovedChk");
-        const startBtn = $("btnStartNextMotor");
-        const estopBtn = $("btnMotorEstop");
-        const statusEl = $("motorDefaultStatus");
-
-        if (propsChk) {
-            propsChk.addEventListener("change", () => renderDebugAndMotors(store.appState));
-        }
-
-        if (startBtn) {
-            startBtn.addEventListener("click", async () => {
-                if (!propsChk || !propsChk.checked) return;
-                try {
-                    await api.sendMotorTest({
-                        benchEnabled: true,
-                        propsRemovedAck: true,
-                        motorId: "NEXT",
-                    });
-                    if (statusEl) {
-                        statusEl.setAttribute("data-state", "warn");
-                        statusEl.textContent = "Requested next motor test from RA6E2...";
-                    }
-                    await refreshSnapshot();
-                } catch (err) {
-                    if (statusEl) {
-                        statusEl.setAttribute("data-state", "err");
-                        statusEl.textContent = `Test blocked: ${err.message}`;
-                    }
-                }
-            });
-        }
-
-        if (estopBtn) {
-            estopBtn.addEventListener("click", async () => {
-                try {
-                    await api.sendMotorEstop();
-                    if (statusEl) {
-                        statusEl.setAttribute("data-state", "err");
-                        statusEl.textContent = "STOP / EMERGENCY STOP SENT";
-                    }
-                    await refreshSnapshot();
-                } catch (err) {
-                    if (statusEl) {
-                        statusEl.setAttribute("data-state", "err");
-                        statusEl.textContent = `ESTOP error: ${err.message}`;
-                    }
-                }
-            });
-        }
-
-        document.querySelectorAll(".dir-btn").forEach((btn) => {
-            btn.addEventListener("click", async () => {
-                const dir = String(btn.getAttribute("data-dir") || "").toUpperCase();
-                try {
-                    await api.sendDirectionDemo(dir);
-                    await refreshSnapshot();
-                } catch (err) {
-                    if (statusEl) {
-                        statusEl.setAttribute("data-state", "err");
-                        statusEl.textContent = `Simulation error: ${err.message}`;
-                    }
-                }
-            });
-        });
-    }
-
     function init() {
-        bindModal();
-        bindMotorControls();
+        bindUi();
+        switchView("overview");
 
         api.onConnectionChange = (connected) => {
             store.wsConnected = connected;

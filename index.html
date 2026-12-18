@@ -7,246 +7,246 @@
     <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-    <div class="dashboard-wrap">
+    <div class="app-shell">
 
-        <!-- 1. HEADER -->
-        <header class="cmd-header">
-            <div class="header-brand">
+        <!-- LEFT SIDEBAR NAVIGATION -->
+        <aside class="sidebar" aria-label="Dashboard Navigation">
+            <div class="sidebar-brand">
                 <span class="brand-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
                         <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
                         <circle cx="12" cy="19" r="1.2" fill="currentColor"/>
                         <path d="M2 8.82a15 15 0 0 1 20 0"/>
                     </svg>
                 </span>
+                <div class="brand-copy">
+                    <strong>RESQ-UAV</strong>
+                    <span>VLSI 2027</span>
+                </div>
+            </div>
+
+            <nav class="side-nav" id="sideNav">
+                <button type="button" class="nav-item is-active" data-view-tab="overview">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="7" height="7" rx="1"/>
+                        <rect x="14" y="3" width="7" height="7" rx="1"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1"/>
+                        <rect x="14" y="14" width="7" height="7" rx="1"/>
+                    </svg>
+                    <span>Overview</span>
+                </button>
+
+                <button type="button" class="nav-item" data-view-tab="sos">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                        <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                        <circle cx="12" cy="19" r="1.2" fill="currentColor"/>
+                    </svg>
+                    <span>Live SOS</span>
+                </button>
+
+                <button type="button" class="nav-item" data-view-tab="motors">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="2"/>
+                        <rect x="9" y="9" width="6" height="6" rx="1"/>
+                    </svg>
+                    <span>Debug &amp; Motors</span>
+                </button>
+
+                <button type="button" class="nav-item" data-view-tab="console">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="4 17 10 11 4 5"/>
+                        <line x1="12" y1="19" x2="20" y2="19"/>
+                    </svg>
+                    <span>Console</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-foot">
+                <button type="button" class="hw-link-btn" id="openHwModalBtn">
+                    <span>Hardware Link</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- MAIN WORKSPACE -->
+        <div class="main-column">
+
+            <!-- 1. HEADER -->
+            <header class="cmd-header">
                 <div>
                     <h1 class="cmd-title">RESQ-UAV COMMAND CENTER</h1>
                     <p class="cmd-subtitle">RENESAS RA6E2 · SOS COMMUNICATION &amp; RESCUE MONITORING</p>
                 </div>
-            </div>
 
-            <button type="button" class="live-pill" id="liveSystemPill" data-state="disconnected" title="Click to configure Serial COM / Backend Connection">
-                <span class="live-dot"></span>
-                <span class="live-label">LIVE SYSTEM</span>
-                <span class="live-sep">·</span>
-                <span class="live-state" id="liveSystemState">DISCONNECTED</span>
-            </button>
-        </header>
+                <button type="button" class="live-pill" id="liveSystemPill" data-state="disconnected" title="Click to configure Serial COM / Backend Connection">
+                    <span class="live-dot"></span>
+                    <span class="live-label">LIVE SYSTEM</span>
+                    <span class="live-sep">·</span>
+                    <span class="live-state" id="liveSystemState">DISCONNECTED</span>
+                </button>
+            </header>
 
-        <!-- 2. THREE SMALL STATUS CARDS -->
-        <section class="status-trio" aria-label="Link Summary">
-            <div class="mini-card">
-                <span class="mini-label">TRANSMITTER</span>
-                <div class="mini-main">
-                    <span class="mini-device">Arduino UNO</span>
-                    <span class="mini-status" id="cardTxStatus" data-state="disconnected">DISCONNECTED</span>
-                </div>
-            </div>
+            <!-- VIEW CONTENT AREA (switches cleanly without outer page scroll) -->
+            <main class="workspace" id="workspaceArea" data-active-view="overview">
 
-            <div class="mini-card">
-                <span class="mini-label">WIRELESS LINK</span>
-                <div class="mini-main">
-                    <span class="mini-device">NRF24L01</span>
-                    <span class="mini-status" id="cardLinkStatus" data-state="disconnected">DISCONNECTED</span>
-                </div>
-            </div>
-
-            <div class="mini-card">
-                <span class="mini-label">RECEIVER</span>
-                <div class="mini-main">
-                    <span class="mini-device">Renesas RA6E2</span>
-                    <span class="mini-status" id="cardRxStatus" data-state="disconnected">DISCONNECTED</span>
-                </div>
-            </div>
-        </section>
-
-        <!-- 3. MAIN SOS COMMUNICATION CARD -->
-        <section class="panel-card sos-card" aria-label="Live SOS Communication">
-            <div class="card-head">
-                <h2 class="card-title">LIVE SOS COMMUNICATION</h2>
-                <span class="card-meta mono" id="sosTimestamp">--:--:--</span>
-            </div>
-
-            <div class="rf-stage">
-                <!-- Left Node: SOS BOX / Arduino UNO -->
-                <div class="hw-node" id="nodeUnoCard" data-state="disconnected">
-                    <div class="hw-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="4" y="4" width="16" height="16" rx="2"/>
-                            <rect x="9" y="9" width="6" height="6" rx="1"/>
-                            <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>
-                        </svg>
+                <!-- 2. THREE SMALL STATUS CARDS -->
+                <section class="status-trio view-block" data-views="overview" aria-label="Link Summary">
+                    <div class="mini-card">
+                        <span class="mini-label">TRANSMITTER</span>
+                        <div class="mini-main">
+                            <span class="mini-device">Arduino UNO</span>
+                            <span class="mini-status" id="cardTxStatus" data-state="disconnected">DISCONNECTED</span>
+                        </div>
                     </div>
-                    <div class="hw-text">
-                        <strong>SOS BOX</strong>
-                        <span>Arduino UNO</span>
-                    </div>
-                </div>
 
-                <!-- Center: Event-Driven Wireless Waves -->
-                <div class="rf-waves-box" id="rfWaveBridge" data-anim="idle">
-                    <svg class="rf-waves-svg" viewBox="0 0 180 64" aria-hidden="true">
-                        <line x1="12" y1="32" x2="168" y2="32" class="rf-rail"/>
-                        <g class="wave-group">
-                            <path d="M72 20 A 18 18 0 0 0 72 44" class="wave-arc w3"/>
-                            <path d="M79 24 A 11 11 0 0 0 79 40" class="wave-arc w2"/>
-                            <circle cx="90" cy="32" r="4" class="wave-core"/>
-                            <path d="M101 24 A 11 11 0 0 1 101 40" class="wave-arc w2"/>
-                            <path d="M108 20 A 18 18 0 0 1 108 44" class="wave-arc w3"/>
-                        </g>
-                        <circle cx="12" cy="32" r="3" class="rail-end"/>
-                        <circle cx="168" cy="32" r="3" class="rail-end"/>
-                    </svg>
-                    <span class="rf-freq-tag">NRF24L01 · 2.4 GHz · CH 100</span>
-                </div>
+                    <div class="mini-card">
+                        <span class="mini-label">WIRELESS LINK</span>
+                        <div class="mini-main">
+                            <span class="mini-device">NRF24L01</span>
+                            <span class="mini-status" id="cardLinkStatus" data-state="disconnected">DISCONNECTED</span>
+                        </div>
+                    </div>
 
-                <!-- Right Node: Renesas RA6E2 -->
-                <div class="hw-node hw-node-rx" id="nodeRaCard" data-state="disconnected">
-                    <div class="hw-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="3" y="5" width="18" height="14" rx="2"/>
-                            <path d="M7 9h4M7 13h6M15 9h2v6h-2"/>
-                            <path d="M7 3v2M12 3v2M17 3v2M7 19v2M12 19v2M17 19v2"/>
-                        </svg>
+                    <div class="mini-card">
+                        <span class="mini-label">RECEIVER</span>
+                        <div class="mini-main">
+                            <span class="mini-device">Renesas RA6E2</span>
+                            <span class="mini-status" id="cardRxStatus" data-state="disconnected">DISCONNECTED</span>
+                        </div>
                     </div>
-                    <div class="hw-text">
-                        <strong>Renesas RA6E2</strong>
-                        <span>NRF24 Receiver MCU</span>
-                    </div>
-                </div>
-            </div>
+                </section>
 
-            <div class="sos-metrics">
-                <div class="metric-cell">
-                    <span class="metric-label">LAST MESSAGE</span>
-                    <strong class="metric-value" id="sosLastMessage">DISCONNECTED</strong>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">Message code</span>
-                    <strong class="metric-value mono" id="sosMessageCode">N/A</strong>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">Packet validity</span>
-                    <strong class="metric-value" id="sosValidity">N/A</strong>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">ACK status</span>
-                    <strong class="metric-value" id="sosAckStatus">N/A</strong>
-                </div>
-            </div>
-        </section>
+                <!-- 3. MAIN SOS COMMUNICATION CARD -->
+                <section class="panel-card sos-card view-block" data-views="overview sos" aria-label="Live SOS Communication">
+                    <div class="card-head">
+                        <h2 class="card-title">LIVE SOS COMMUNICATION</h2>
+                        <span class="card-meta mono" id="sosTimestamp">--:--:--</span>
+                    </div>
 
-        <!-- 4. TWO SMALL STATUS CARDS -->
-        <section class="status-duo" aria-label="MCU Debug and Motor Controller">
-            <div class="panel-card">
-                <div class="card-head">
-                    <h2 class="card-title">RA6E2 DEBUG STATUS</h2>
-                </div>
-                <div class="kv-rows">
-                    <div class="kv-row">
-                        <span class="kv-key">RX FIFO</span>
-                        <strong class="kv-val mono" id="dbgRxFifo">N/A</strong>
-                    </div>
-                    <div class="kv-row">
-                        <span class="kv-key">Packet processed</span>
-                        <strong class="kv-val mono" id="dbgPackets">N/A</strong>
-                    </div>
-                    <div class="kv-row">
-                        <span class="kv-key">Validation status</span>
-                        <strong class="kv-val" id="dbgValidation">N/A</strong>
-                    </div>
-                </div>
-            </div>
+                    <div class="rf-stage">
+                        <div class="hw-node" id="nodeUnoCard" data-state="disconnected">
+                            <div class="hw-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="4" y="4" width="16" height="16" rx="2"/>
+                                    <rect x="9" y="9" width="6" height="6" rx="1"/>
+                                    <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>
+                                </svg>
+                            </div>
+                            <div class="hw-text">
+                                <strong>SOS BOX</strong>
+                                <span>Arduino UNO</span>
+                            </div>
+                        </div>
 
-            <div class="panel-card motor-panel">
-                <div class="card-head">
-                    <h2 class="card-title">MOTOR CONTROLLER</h2>
-                    <span class="esc-tag" id="motorDiagOverallState" data-state="idle">READY</span>
-                </div>
-                <div class="motor-cards-grid">
-                    <div class="motor-card-item" id="escChipM1" data-state="idle">
-                        <div class="mc-top"><strong>M1 FRONT LEFT</strong><span class="mc-pin mono">P301/GPT4</span></div>
-                        <div class="mc-row"><span>ESC</span><strong id="m1Esc">DISARMED</strong></div>
-                        <div class="mc-row"><span>GPT PWM</span><strong id="m1Gpt">N/A</strong></div>
-                        <div class="mc-row"><span>Test</span><strong id="m1State">READY</strong></div>
-                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m1Timer">--</strong></div>
-                    </div>
-                    <div class="motor-card-item" id="escChipM2" data-state="idle">
-                        <div class="mc-top"><strong>M2 FRONT RIGHT</strong><span class="mc-pin mono">P409/GPT1A</span></div>
-                        <div class="mc-row"><span>ESC</span><strong id="m2Esc">DISARMED</strong></div>
-                        <div class="mc-row"><span>GPT PWM</span><strong id="m2Gpt">N/A</strong></div>
-                        <div class="mc-row"><span>Test</span><strong id="m2State">READY</strong></div>
-                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m2Timer">--</strong></div>
-                    </div>
-                    <div class="motor-card-item" id="escChipM3" data-state="idle">
-                        <div class="mc-top"><strong>M3 REAR RIGHT</strong><span class="mc-pin mono">P408/GPT1B</span></div>
-                        <div class="mc-row"><span>ESC</span><strong id="m3Esc">DISARMED</strong></div>
-                        <div class="mc-row"><span>GPT PWM</span><strong id="m3Gpt">N/A</strong></div>
-                        <div class="mc-row"><span>Test</span><strong id="m3State">READY</strong></div>
-                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m3Timer">--</strong></div>
-                    </div>
-                    <div class="motor-card-item" id="escChipM4" data-state="idle">
-                        <div class="mc-top"><strong>M4 REAR LEFT</strong><span class="mc-pin mono">P113/GPT2A</span></div>
-                        <div class="mc-row"><span>ESC</span><strong id="m4Esc">DISARMED</strong></div>
-                        <div class="mc-row"><span>GPT PWM</span><strong id="m4Gpt">N/A</strong></div>
-                        <div class="mc-row"><span>Test</span><strong id="m4State">READY</strong></div>
-                        <div class="mc-row"><span>Countdown</span><strong class="mono" id="m4Timer">--</strong></div>
-                    </div>
-                </div>
-                <label class="props-check">
-                    <input type="checkbox" id="propsRemovedChk" />
-                    <span>Propellers removed &amp; frame secured (required before motor test)</span>
-                </label>
-                <div class="motor-controls-row">
-                    <button type="button" class="btn-motor-start" id="btnStartNextMotor">START NEXT MOTOR TEST</button>
-                    <button type="button" class="btn-motor-estop" id="btnMotorEstop">STOP TEST / EMERGENCY STOP</button>
-                </div>
-                <div class="motor-footer">
-                    <span class="motor-safe-pill" id="motorDefaultStatus">Default: TEST DISABLED</span>
-                </div>
-            </div>
-        </section>
+                        <div class="rf-waves-box" id="rfWaveBridge" data-anim="idle">
+                            <svg class="rf-waves-svg" viewBox="0 0 180 64" aria-hidden="true">
+                                <line x1="12" y1="32" x2="168" y2="32" class="rf-rail"/>
+                                <g class="wave-group">
+                                    <path d="M72 20 A 18 18 0 0 0 72 44" class="wave-arc w3"/>
+                                    <path d="M79 24 A 11 11 0 0 0 79 40" class="wave-arc w2"/>
+                                    <circle cx="90" cy="32" r="4" class="wave-core"/>
+                                    <path d="M101 24 A 11 11 0 0 1 101 40" class="wave-arc w2"/>
+                                    <path d="M108 20 A 18 18 0 0 1 108 44" class="wave-arc w3"/>
+                                </g>
+                                <circle cx="12" cy="32" r="3" class="rail-end"/>
+                                <circle cx="168" cy="32" r="3" class="rail-end"/>
+                            </svg>
+                            <span class="rf-freq-tag">NRF24L01 · 2.4 GHz · CH 100</span>
+                        </div>
 
-        <!-- 4B. FLIGHT DIRECTION DEMONSTRATION (SIMULATION MODE ONLY) -->
-        <section class="panel-card dir-demo-card" aria-label="Flight Direction Simulation">
-            <div class="card-head">
-                <div>
-                    <h2 class="card-title">FLIGHT DIRECTION DEMONSTRATION</h2>
-                    <span class="dir-subtitle">30s command visualization only — motors remain locked at safe idle</span>
-                </div>
-                <span class="esc-tag" id="flightDemoStateBadge" data-state="idle">SIMULATION MODE · READY</span>
-            </div>
-            <div class="dir-demo-body">
-                <div class="dir-btn-grid">
-                    <button type="button" class="dir-btn" data-dir="UP" id="btnDirUp">UP · 30s</button>
-                    <button type="button" class="dir-btn" data-dir="DOWN" id="btnDirDown">DOWN · 30s</button>
-                    <button type="button" class="dir-btn" data-dir="RIGHT" id="btnDirRight">RIGHT · 30s</button>
-                    <button type="button" class="dir-btn" data-dir="LEFT" id="btnDirLeft">LEFT · 30s</button>
-                </div>
-                <div class="dir-status-box">
-                    <div class="mc-row"><span>Direction</span><strong id="flightDemoDir">NONE</strong></div>
-                    <div class="mc-row"><span>Status</span><strong id="flightDemoStatus">READY</strong></div>
-                    <div class="mc-row"><span>Countdown</span><strong class="mono" id="flightDemoTimer">--</strong></div>
-                </div>
-            </div>
-        </section>
+                        <div class="hw-node hw-node-rx" id="nodeRaCard" data-state="disconnected">
+                            <div class="hw-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="5" width="18" height="14" rx="2"/>
+                                    <path d="M7 9h4M7 13h6M15 9h2v6h-2"/>
+                                    <path d="M7 3v2M12 3v2M17 3v2M7 19v2M12 19v2M17 19v2"/>
+                                </svg>
+                            </div>
+                            <div class="hw-text">
+                                <strong>Renesas RA6E2</strong>
+                                <span>NRF24 Receiver MCU</span>
+                            </div>
+                        </div>
+                    </div>
 
-        <!-- 5. DEBUG CONSOLE -->
-        <section class="panel-card console-card" aria-label="Renesas Debug Console">
-            <div class="card-head">
-                <h2 class="card-title">RENESAS DEBUG CONSOLE</h2>
-                <span class="console-badge" id="consoleStatusTag" data-state="disconnected">DISCONNECTED</span>
-            </div>
+                    <div class="sos-metrics">
+                        <div class="metric-cell">
+                            <span class="metric-label">LAST MESSAGE</span>
+                            <strong class="metric-value" id="sosLastMessage">DISCONNECTED</strong>
+                        </div>
+                        <div class="metric-cell">
+                            <span class="metric-label">Message code</span>
+                            <strong class="metric-value mono" id="sosMessageCode">N/A</strong>
+                        </div>
+                        <div class="metric-cell">
+                            <span class="metric-label">Packet validity</span>
+                            <strong class="metric-value" id="sosValidity">N/A</strong>
+                        </div>
+                        <div class="metric-cell">
+                            <span class="metric-label">ACK status</span>
+                            <strong class="metric-value" id="sosAckStatus">N/A</strong>
+                        </div>
+                    </div>
+                </section>
 
-            <div class="terminal-box" id="debugTerminal" role="log" aria-live="polite">
-                <div class="term-empty">DISCONNECTED — Waiting for real Renesas RA6E2 serial or TCP data.</div>
-            </div>
-        </section>
+                <!-- 4. TWO SMALL STATUS CARDS -->
+                <section class="status-duo view-block" data-views="overview motors" aria-label="MCU Debug and Motor Controller">
+                    <div class="panel-card">
+                        <div class="card-head">
+                            <h2 class="card-title">RA6E2 DEBUG STATUS</h2>
+                        </div>
+                        <div class="kv-rows">
+                            <div class="kv-row">
+                                <span class="kv-key">RX FIFO</span>
+                                <strong class="kv-val mono" id="dbgRxFifo">N/A</strong>
+                            </div>
+                            <div class="kv-row">
+                                <span class="kv-key">Packet processed</span>
+                                <strong class="kv-val mono" id="dbgPackets">N/A</strong>
+                            </div>
+                            <div class="kv-row">
+                                <span class="kv-key">Validation status</span>
+                                <strong class="kv-val" id="dbgValidation">N/A</strong>
+                            </div>
+                        </div>
+                    </div>
 
+                    <div class="panel-card">
+                        <div class="card-head">
+                            <h2 class="card-title">MOTOR CONTROLLER</h2>
+                            <span class="esc-tag">4 ESC CHANNELS</span>
+                        </div>
+                        <div class="motor-chips">
+                            <div class="esc-chip" id="escChipM1"><span>M1</span><small>DISARMED</small></div>
+                            <div class="esc-chip" id="escChipM2"><span>M2</span><small>DISARMED</small></div>
+                            <div class="esc-chip" id="escChipM3"><span>M3</span><small>DISARMED</small></div>
+                            <div class="esc-chip" id="escChipM4"><span>M4</span><small>DISARMED</small></div>
+                        </div>
+                        <div class="motor-footer">
+                            <span class="motor-safe-pill" id="motorDefaultStatus">Default: TEST DISABLED</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 5. DEBUG CONSOLE -->
+                <section class="panel-card console-card view-block" data-views="console" aria-label="Renesas Debug Console">
+                    <div class="card-head">
+                        <h2 class="card-title">RENESAS DEBUG CONSOLE</h2>
+                        <span class="console-badge" id="consoleStatusTag" data-state="disconnected">DISCONNECTED</span>
+                    </div>
+
+                    <div class="terminal-box" id="debugTerminal" role="log" aria-live="polite">
+                        <div class="term-empty">DISCONNECTED — Waiting for real Renesas RA6E2 serial or TCP data.</div>
+                    </div>
+                </section>
+
+            </main>
+        </div>
     </div>
 
-    <!-- Minimal Connection Modal (opened only on clicking LIVE SYSTEM badge) -->
+    <!-- Hardware Connection Modal -->
     <div class="modal-backdrop" id="hwConnModal" hidden>
         <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="hwModalTitle">
             <div class="modal-head">
